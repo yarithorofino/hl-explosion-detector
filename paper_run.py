@@ -21,6 +21,11 @@ import squeeze4h
 import trapped_shorts1h
 import trend4h
 
+# Books that no longer open positions. Their state, trades csv and history stay
+# in detector-state; an open position (if any) is still managed to its exit.
+# trapped_shorts1h: retired 2026-11-30 (no OI history to validate it; 0 trades in 2 weeks).
+RETIRED_BOOKS = {"trapped_shorts1h"}
+
 
 def env_flag(name):
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
@@ -234,7 +239,8 @@ def run_trapped(closed, forming, assets, now_ms):
     latest = _latest(series, expected) if series else None
     return run_book(
         "trapped_shorts1h", trapped_shorts1h.CFG, series,
-        trapped_shorts1h.make_signal(series, info, latest, warm),
+        (lambda coin, i: None) if "trapped_shorts1h" in RETIRED_BOOKS
+        else trapped_shorts1h.make_signal(series, info, latest, warm),
         active, _opens_of(forming, needed), now_ms, _marks(assets),
     )
 
@@ -398,7 +404,10 @@ def run(now=None):
     trapped_book = paper.load_book("trapped_shorts1h")
     warm = paper.spans_warmup(paper.market_log_dir(), trapped_shorts1h.LOOKBACK_H)
     trapped_pending = (trapped_book.get("pending_entries") or []) or (trapped_book.get("pending_exits") or [])
-    if not warm and not trapped_book.get("positions") and not trapped_pending:
+    if "trapped_shorts1h" in RETIRED_BOOKS and not trapped_book.get("positions") and not trapped_pending:
+        paper.log("trapped_shorts1h: retirado; historial conservado, sin nuevas entradas")
+        lines.append("- trapped_shorts1h: retirado (historial conservado).")
+    elif not warm and not trapped_book.get("positions") and not trapped_pending:
         # No OI history yet, and no position to manage. Remember the hour so
         # the first live hour after warmup does not replay the quiet week.
         paper.log("trapped_shorts1h warming_up")
