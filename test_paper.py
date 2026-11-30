@@ -664,5 +664,36 @@ class WeeklySummaryTests(unittest.TestCase):
         self.assertEqual(self._saved_week(), "2026-W46")
 
 
+
+class Trend4hReentryTest(unittest.TestCase):
+    def _prep(self, fast, slow, mid, bars):
+        return {"ema_fast": fast, "ema_slow": slow, "ema_pullback": mid,
+                "candles": [{"o": o, "h": h, "l": l, "c": c} for o, h, l, c in bars]}
+
+    def test_long_pullback_reentry(self):
+        prep = self._prep([2, 2, 2], [1, 1, 1], [10, 10, 10],
+                          [(11, 12, 10.5, 11), (11, 11.5, 9.8, 10.2), (10.1, 11, 10, 10.8)])
+        self.assertEqual(trend4h.reentry_side(prep, 2), "long")
+
+    def test_no_reentry_on_cross_candle_or_without_touch(self):
+        cross = self._prep([0.5, 2], [1, 1], [10, 10], [(11, 12, 9, 11), (10.1, 11, 10, 10.8)])
+        self.assertIsNone(trend4h.reentry_side(cross, 1))
+        no_touch = self._prep([2, 2], [1, 1], [10, 10], [(11, 12, 10.5, 11), (11, 12, 10.6, 11.5)])
+        self.assertIsNone(trend4h.reentry_side(no_touch, 1, touch_bars=2))
+
+    def test_short_pullback_reentry(self):
+        prep = self._prep([1, 1], [2, 2], [10, 10], [(9, 10.2, 8.5, 9.5), (9.9, 10, 9, 9.2)])
+        self.assertEqual(trend4h.reentry_side(prep, 1), "short")
+
+    def test_universe_has_no_delisted_coins(self):
+        self.assertNotIn("LAUNCHCOIN", trend4h.UNIVERSE)
+        self.assertNotIn("MKR", trend4h.UNIVERSE)
+
+
+class RetiredBooksTest(unittest.TestCase):
+    def test_trapped_is_retired(self):
+        import paper_run
+        self.assertIn("trapped_shorts1h", paper_run.RETIRED_BOOKS)
+
 if __name__ == "__main__":
     unittest.main()
