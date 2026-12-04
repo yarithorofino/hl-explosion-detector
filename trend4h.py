@@ -34,6 +34,9 @@ CFG = {
     "interval": paper.FOUR_H_MS,
     "max_hold": 180,
     "max_positions": 10,
+    # Seeded/inherited positions (entry at or before 30 Nov 2026 12:00 UTC: the seeded shorts and the
+    # 17 Nov kPEPE short) stay open but do not use a cap slot. Only new entries count toward the 10.
+    "cap_exempt_through_ms": 1796040000000,
     "k": 3.0,
     "t_mult": None,
     "risk_usd": paper.RISK_USD,

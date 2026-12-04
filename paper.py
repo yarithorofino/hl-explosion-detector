@@ -344,6 +344,14 @@ def simulate(series, signal_fn, book, cfg, *, process_from, latest_closed,
     interval = int(cfg["interval"])
     max_hold = int(cfg["max_hold"])
     max_positions = int(cfg["max_positions"])
+    # Positions that were seeded or inherited before the cap exemption took effect stay open and
+    # are managed as usual, but do not use a cap slot. entry_t <= cap_exempt_through_ms.
+    exempt_through = cfg.get("cap_exempt_through_ms")
+
+    def cap_used():
+        if exempt_through is None:
+            return len(positions)
+        return sum(1 for p in positions.values() if int(p.get("entry_t") or 0) > int(exempt_through))
     k_mult = float(cfg["k"])
     t_mult = cfg.get("t_mult")
     name = cfg["book"]
@@ -526,7 +534,7 @@ def simulate(series, signal_fn, book, cfg, *, process_from, latest_closed,
             pending_entries.pop(spec["coin"], None)
             if spec["coin"] in positions:
                 continue
-            if len(positions) >= max_positions:
+            if cap_used() >= max_positions:
                 skip_cap(spec, px)
                 continue
             open_pos(spec, px)
