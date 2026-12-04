@@ -147,6 +147,7 @@ class StopAndFundingTests(unittest.TestCase):
 
     def test_book_parameters(self):
         self.assertEqual(trend4h.CFG["max_positions"], 10)
+        self.assertEqual(trend4h.CFG["cap_exempt_through_ms"], 1796040000000)
         self.assertEqual(trend4h.CFG["max_hold"], 180)
         self.assertEqual(trend4h.CFG["k"], 3.0)
         self.assertIsNone(trend4h.CFG["t_mult"])
@@ -313,6 +314,47 @@ class SimulateTests(unittest.TestCase):
         self.assertEqual(rev["positions"][0]["side"], "short")
         self.assertEqual([r["coin"] for r in rev["rows"] if r["status"] == "skipped_cap"], ["C"])
         self.assertEqual(rev["rows"][0]["exit_reason"], "reverse")
+
+    def test_exempt_inherited_positions_do_not_use_cap_slots(self):
+        candle = bars(STEP, [(10, 11, 9, 10, 5)])[0]
+
+        def always(coin, i):
+            return {"side": "short", "atr": 1.0} if i == 0 else None
+
+        old = {"side": "short", "entry": 10.0, "stop": 100.0, "atr": 1.0,
+               "signal_t": -3 * STEP, "size": 1.0, "risk_usd": 25.0}
+        book = paper.empty_book("trend4h")
+        book["positions"] = [dict(old, coin="X", entry_t=-2 * STEP), dict(old, coin="Y", entry_t=-STEP)]
+        series = {c: paper.index_series([dict(candle)], [1.0]) for c in ("A", "B", "X", "Y")}
+        # without the exemption the two open positions fill max_positions=2
+        plain = run(series, always, ["A", "B", "X", "Y"], book, cfg(max_positions=2),
+                    STEP, STEP, STEP * 2, {c: 50.0 for c in "AB"}, funding={"X": [], "Y": []})
+        self.assertEqual(len(plain["positions"]), 2)
+        # with it, X (entry_t <= -STEP) is free; Y (entry_t == -STEP) too, so A and B both enter
+        book2 = paper.empty_book("trend4h")
+        book2["positions"] = [dict(old, coin="X", entry_t=-2 * STEP), dict(old, coin="Y", entry_t=-STEP)]
+        res = run(series, always, ["A", "B", "X", "Y"], book2,
+                  cfg(max_positions=2, cap_exempt_through_ms=-STEP),
+                  STEP, STEP, STEP * 2, {c: 50.0 for c in "AB"}, funding={"X": [], "Y": []})
+        self.assertEqual(sorted(p["coin"] for p in res["positions"]), ["A", "B", "X", "Y"])
+        self.assertFalse([r for r in res["rows"] if r["status"] == "skipped_cap"])
+
+    def test_exempt_does_not_lift_the_cap_for_new_positions(self):
+        candle = bars(STEP, [(10, 11, 9, 10, 5)])[0]
+
+        def always(coin, i):
+            return {"side": "short", "atr": 1.0} if i == 0 else None
+
+        old = {"side": "short", "entry": 10.0, "stop": 100.0, "atr": 1.0, "coin": "X",
+               "signal_t": -3 * STEP, "entry_t": -2 * STEP, "size": 1.0, "risk_usd": 25.0}
+        book = paper.empty_book("trend4h")
+        book["positions"] = [old]
+        series = {c: paper.index_series([dict(candle)], [1.0]) for c in ("A", "B", "C", "X")}
+        res = run(series, always, ["A", "B", "C", "X"], book,
+                  cfg(max_positions=2, cap_exempt_through_ms=-STEP),
+                  STEP, STEP, STEP * 2, {c: 50.0 for c in "ABC"}, funding={"X": []})
+        self.assertEqual(sorted(p["coin"] for p in res["positions"]), ["A", "B", "X"])
+        self.assertEqual([r["coin"] for r in res["rows"] if r["status"] == "skipped_cap"], ["C"])
 
     def test_one_position_per_coin(self):
         candle = bars(STEP, [(10, 11, 9, 10, 1)])[0]
