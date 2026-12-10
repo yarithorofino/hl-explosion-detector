@@ -1,0 +1,59 @@
+# Paper copy_hl (copy_hl_filtrado y copy_hl_espejo). No envía órdenes.
+# Cada turno dura unas 5 h 45 y, antes de salir, encola el siguiente.
+# El cron de 30 min cubre un turno que no llegó a encolar. La concurrencia
+# deja el nuevo turno en espera: no hay dos motores a la vez.
+
+name: Copy HL paper
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_seconds:
+        description: "Segundos de prueba (0 = turno normal, hasta unas 5 h 45)"
+        required: false
+        default: 0
+        type: number
+
+concurrency:
+  group: copy-hl-live
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  paper:
+    name: copy_hl
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+          fetch-depth: 1
+
+      - name: Preparar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar websockets
+        run: python3 -m pip install --disable-pip-version-check websockets
+
+      - name: Motor paper
+        env:
+          COPYHL_WEBHOOK_TOKEN: ${{ secrets.COPYHL_WEBHOOK_TOKEN }}
+          COPY_HL_WEBHOOK_URL: https://api2.cursor.sh/automations/webhook/185887d6-10e3-5465-ab83-83cdfe261a8c
+          GITHUB_TOKEN: ${{ github.token }}
+          COPY_HL_MAX_SECONDS: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_seconds || '0' }}
+          COPY_HL_NO_CHAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_seconds > 0 && '1' || '0' }}
+          PYTHONUNBUFFERED: "1"
+        run: bash scripts/copy_hl_run.sh
