@@ -11,11 +11,9 @@ Libros:
                     TP2 3R, salida si el consenso baja de 2, salida por tiempo 72 h, sin cortos si +100 % en 48 h,
                     2,5 USDC/R, confianza 5 (+2 si k>=3, +1 finalista, +1 si k>=4).
   copy_hl_espejo:   espejo exacto de 9 wallets (abre/cierra/flip como la wallet), 100 USDC nocional fijo.
-Nunca envía órdenes ni usa claves. El webhook es un POST Bearer; si falta el token solo se anota.
-
-PAPER ONLY. The only market endpoints are the public info API and the public websocket.
+Nunca envía órdenes ni usa claves. Webhook opcional (Bearer COPYHL_WEBHOOK_TOKEN; no se imprime nunca).
 """
-import asyncio, json, os, sys, time, threading, math, urllib.request, urllib.error, traceback
+import asyncio, json, os, sys, time, threading, hashlib, math, urllib.request, urllib.error, traceback
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 import websockets
@@ -24,914 +22,461 @@ SRC = os.path.dirname(os.path.abspath(__file__))
 API = "https://api.hyperliquid.xyz/info"
 WS = "wss://api.hyperliquid.xyz/ws"
 MAD = ZoneInfo("Europe/Madrid")
-INFO_HOST = "api.hyperliquid.xyz"
-
-# Universe seeded by state.seed.json (cons keys) plus GRIFFAIN, which appears in snaps.
-MEME_COINS = (
-    "AIXBT", "ANIME", "BOME", "BRETT", "CASHCAT", "CHILLGUY", "DOGE", "DOOD", "FARTCOIN", "GOAT",
-    "GRIFAAIN", "GRIFFAIN", "HMSTR", "MELANIA", "MEME", "MEW", "MOODENG", "MYRO", "NEIROETH", "NOT",
-    "PENGU", "PEOPLE", "PNUT", "POPCAT", "PUMP", "PURR", "SLERF", "SPX", "TRUMP", "TURBO", "USELESS",
-    "WIF", "kBONK", "kFLOKI", "kLUNC", "kNEIRO", "kPEPE", "kSHIB",
-)
-MEMESET = frozenset(MEME_COINS)
-
-RISK_USD = 2.5
-ESPEJO_NOTIONAL = 100.0
-TAKER = 0.00045
-MAKER = 0.0005
-SL_ATR = 1.5
-TP1_R = 2.0
-TP2_R = 3.0
-MAX_HOLD_MS = 72 * 3600 * 1000
-PUMP_48H = 1.0  # +100%
-K_OPEN = 2
-DUST = 1e-9
+# Names that close the public socket (unknown or delisted). Never subscribe to them.
+SKIP_COINS = {"GRIFAAIN", "SLERF"}
+MEMES = ["DOGE","kPEPE","kSHIB","kBONK","kFLOKI","kLUNC","kNEIRO","WIF","POPCAT","MEME","BOME","TURBO","BRETT",
+         "MOODENG","GOAT","PNUT","PENGU","FARTCOIN","SPX","TRUMP","MELANIA","PUMP","PEOPLE","MEW","NEIROETH",
+         "CHILLGUY","HMSTR","NOT","GRIFFAIN","AIXBT","PURR","USELESS","CASHCAT","ANIME","DOOD","MYRO","SLERF"]
+MEMESET = set(MEMES)
+RISK_USD = 2.5; ESPEJO_NOTIONAL = 100.0
+FEE = 0.00045; SLIP = 0.0005
+SL_ATR = 1.5; TP1_R = 2.0; TP2_R = 3.0; MAX_HOLD_MS = 72 * 3600_000; PUMP_MAX = 1.0
+K = 2
 DEFAULT_MAX_SEC = 345 * 60
-GAP_SEC = 30 * 60
-SENT_CAP = 4000
-HASH_CAP = 5000
-JSONL_CAP = 4000
 
-_rest_lock = threading.Lock()
-_rest_next = 0.0
+def bind_paths():
+    """State files follow COPY_HL_BASE (detector-state checkout). Code stays next to this file."""
+    global D, STATE_F, OUTBOX, HEART, BOOKS_JSONL, CFG
+    D = os.environ.get("COPY_HL_BASE", SRC)
+    os.makedirs(D, exist_ok=True)
+    STATE_F = os.path.join(D, "state.json")
+    OUTBOX = os.path.join(D, "events.jsonl")
+    HEART = os.path.join(D, "heartbeat.json")
+    BOOKS_JSONL = os.environ.get("COPY_HL_BOOKS_JSONL", os.path.join(D, "paper_books.jsonl"))
+    cfg_path = os.path.join(D, "config.json")
+    if not os.path.exists(cfg_path):
+        cfg_path = os.path.join(SRC, "config.json")
+    with open(cfg_path, encoding="utf-8") as f:
+        CFG = json.load(f)
 
+bind_paths()
 
-def base_dir():
-    return os.environ.get("COPY_HL_BASE", SRC)
+def now_ms(): return int(time.time() * 1000)
+def iso(ms): return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def mad(ms): return datetime.fromtimestamp(ms / 1000, MAD).strftime("%d/%m %H:%M:%S")
+def short(a): return a[:6] + "…" + a[-4:]
+def log(*a): print(datetime.now(MAD).strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
 
-
-def now_ms():
-    return int(time.time() * 1000)
-
-
-def madrid_iso(ms=None):
-    dt = datetime.fromtimestamp((ms if ms is not None else now_ms()) / 1000, MAD)
-    return dt.isoformat(timespec="seconds")
-
-
-def sign_of(sz):
-    if sz > DUST:
-        return 1
-    if sz < -DUST:
-        return -1
-    return 0
-
-
-def _lock_path():
-    os.makedirs(base_dir(), exist_ok=True)
-    return os.path.join(base_dir(), ".lock")
-
-
-def atomic_write(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-
-
-def append_jsonl(path, obj, cap=JSONL_CAP):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    line = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-    lines = []
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            lines = [ln for ln in f.read().splitlines() if ln.strip()]
-    lines.append(line)
-    if len(lines) > cap:
-        lines = lines[-cap:]
-    atomic_write(path, "\n".join(lines) + "\n")
-
-
-def hl(body, timeout=60):
-    """POST the public info endpoint. `timeout` is seconds (refresh_pool passes 120 and 103)."""
-    global _rest_next
-    if isinstance(body, dict) and body.get("type") not in {
-        "clearinghouseState", "userFillsByTime", "candleSnapshot", "allMids", "meta",
-    }:
-        raise RuntimeError("solo se permite la info API pública")
-    data = json.dumps(body).encode()
-    delay = 1.5
-    last_err = None
-    for attempt in range(5):
-        with _rest_lock:
-            wait = _rest_next - time.time()
-            if wait > 0:
-                time.sleep(wait)
-            _rest_next = time.time() + 0.12
-        req = urllib.request.Request(
-            API, data=data, headers={"Content-Type": "application/json"}, method="POST",
-        )
+# ---------------- API REST con limitador de peso ----------------
+_rl = threading.Lock(); _last = [0.0]
+def hl(body, weight=2, tries=5):
+    gap = weight / 15.0  # <=900 peso/min, deja margen al resto de procesos de la caja
+    for i in range(tries):
+        with _rl:
+            slot = max(_last[0] + gap, time.time()); _last[0] = slot
+        if slot > time.time(): time.sleep(slot - time.time())
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode())
+            r = urllib.request.Request(API, json.dumps(body).encode(), {"Content-Type": "application/json"})
+            return json.load(urllib.request.urlopen(r, timeout=20))
         except urllib.error.HTTPError as e:
-            last_err = e
-            if e.code == 429:
-                time.sleep(delay)
-                delay = min(delay * 2, 20)
-                continue
-            time.sleep(min(delay, 5))
-        except Exception as e:
-            last_err = e
-            time.sleep(min(delay, 5))
-            delay = min(delay * 2, 20)
-    print(f"HL info falló ({type(last_err).__name__})", flush=True)
-    return None
+            time.sleep(3 * (i + 1) * (3 if e.code == 429 else 1))
+        except Exception:
+            time.sleep(2 * (i + 1))
+    raise RuntimeError(f"HL {body.get('type')} falló")
 
-
-def load_json(path, default):
-    if not os.path.exists(path):
-        return default
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def empty_state():
-    return {
-        "version": 1,
-        "snap": {},
-        "seen_wallet": {},
-        "filtrado": {},
-        "espejo": {},
-        "closed": [],
-        "fill_hashes": [],
-        "fills_cursor": {},
-        "dropped": [],
-        "cons": {f"{c}|{s}": [] for c in MEME_COINS for s in (1, -1)},
-        "sent": [],
-        "gap_for": None,
-        "week_refresh": None,
-        "last_close": {},
-    }
-
-
-def load_state():
-    path = os.path.join(base_dir(), "state.json")
-    st = load_json(path, None)
-    if not isinstance(st, dict):
-        st = empty_state()
-    base = empty_state()
-    for k, v in base.items():
-        st.setdefault(k, v)
-    if not isinstance(st.get("snap"), dict):
-        st["snap"] = {}
-    if not isinstance(st.get("cons"), dict):
-        st["cons"] = {}
-    for c in MEME_COINS:
-        st["cons"].setdefault(f"{c}|1", [])
-        st["cons"].setdefault(f"{c}|-1", [])
-    st["sent"] = list(st.get("sent") or [])
-    st["fill_hashes"] = list(st.get("fill_hashes") or [])
-    return st
-
-
-def save_state(st):
-    path = os.path.join(base_dir(), "state.json")
-    st["fill_hashes"] = st["fill_hashes"][-HASH_CAP:]
-    st["sent"] = st["sent"][-SENT_CAP:]
-    st["closed"] = (st.get("closed") or [])[-400:]
-    atomic_write(path, json.dumps(st, ensure_ascii=False, separators=(",", ":")))
-
-
-def load_config():
-    path = os.path.join(base_dir(), "config.json")
-    if not os.path.exists(path):
-        src = os.path.join(SRC, "config.json")
-        with open(src, encoding="utf-8") as f:
-            atomic_write(path, f.read())
-    cfg = load_json(path, {})
-    return cfg
-
-
-def dropped_wallets(st):
-    out = set()
-    raw = st.get("dropped") or []
-    if not raw:
-        path = os.path.join(base_dir(), "dropped.json")
-        if os.path.exists(path):
-            raw = load_json(path, [])
-            st["dropped"] = raw
-    for item in raw:
-        if isinstance(item, dict) and item.get("wallet"):
-            out.add(item["wallet"].lower())
-        elif isinstance(item, str):
-            out.add(item.lower())
-    return out
-
-
-def pool_wallets(cfg, st):
-    gone = dropped_wallets(st)
-    fil = [w.lower() for w in cfg.get("filtrado_pool") or [] if w.lower() not in gone]
-    esp = [w.lower() for w in cfg.get("espejo_wallets") or [] if w.lower() not in gone]
-    fins = {w.lower() for w in cfg.get("finalists") or []}
-    return fil, esp, fins
-
-
-def positions_from_state(payload):
-    """coin -> signed size. Only meme coins."""
+def positions(addr):
+    s = hl({"type": "clearinghouseState", "user": addr}, 2)
     out = {}
-    if not isinstance(payload, dict):
-        return out
-    for ap in payload.get("assetPositions") or []:
-        pos = ap.get("position") or {}
-        coin = pos.get("coin")
-        if coin not in MEMESET:
-            continue
-        try:
-            sz = float(pos.get("szi") or 0)
-        except (TypeError, ValueError):
-            continue
-        if sign_of(sz) == 0:
-            continue
-        out[coin] = sz
+    for p in s.get("assetPositions", []):
+        p = p["position"]
+        if p["coin"] in MEMESET and float(p["szi"]) != 0: out[p["coin"]] = float(p["szi"])
     return out
 
+def candles_1h(coin, hours=60):
+    t = now_ms()
+    c = hl({"type": "candleSnapshot", "req": {"coin": coin, "interval": "1h", "startTime": t - hours * 3600_000, "endTime": t}}, 20)
+    return [(int(x["t"]), float(x["o"]), float(x["h"]), float(x["l"]), float(x["c"])) for x in c]
 
-def fetch_positions(wallet):
-    body = hl({"type": "clearinghouseState", "user": wallet}, 30)
-    return positions_from_state(body) if body else None
+def atr14(c):
+    if len(c) < 16: return None
+    trs = [max(c[i][2] - c[i][3], abs(c[i][2] - c[i - 1][4]), abs(c[i][3] - c[i - 1][4])) for i in range(1, len(c))]
+    a = sum(trs[:14]) / 14
+    for x in trs[14:]: a = (a * 13 + x) / 14
+    return a
 
+# ---------------- estado ----------------
+LOCK = threading.RLock()
+def load_state():
+    if os.path.exists(STATE_F):
+        return json.load(open(STATE_F))
+    return {"version": 1, "snap": {}, "seen_wallet": {}, "filtrado": {}, "espejo": {}, "closed": [],
+            "fill_hashes": [], "fills_cursor": {}, "dropped": []}
+ST = load_state()
+def save_state():
+    with LOCK:
+        ST["fill_hashes"] = ST["fill_hashes"][-20000:]
+        ST["closed"] = ST["closed"][-500:]
+        tmp = STATE_F + ".tmp"; json.dump(ST, open(tmp, "w")); os.replace(tmp, STATE_F)
+MIDS = {}
+HB = {"started": now_ms(), "last_ws_msg": 0, "last_mids": 0, "last_reconcile": 0, "last_fills_check": 0,
+      "ws_trades_pool": 0, "events": 0, "ws_reconnects": 0}
 
-def cons_key(coin, side):
-    return f"{coin}|{side}"
+def pool():
+    dropped = set(x["wallet"] for x in ST["dropped"])
+    dp = os.path.join(D, "dropped.json")  # escrito por refresh_pool.py (semanal)
+    if os.path.exists(dp):
+        try: dropped |= {x["wallet"] for x in json.load(open(dp))}
+        except Exception: pass
+    return [a for a in CFG["filtrado_pool"] if a not in dropped], [a for a in CFG["espejo_wallets"] if a not in dropped]
 
-
-def recompute_cons(st, fil_wallets):
-    """Return new cons map from snaps. Does not mutate."""
-    cons = {f"{c}|{s}": [] for c in MEME_COINS for s in (1, -1)}
-    fil = set(fil_wallets)
-    for w, coins in (st.get("snap") or {}).items():
-        if w not in fil or not isinstance(coins, dict):
-            continue
-        for coin, sz in coins.items():
-            side = sign_of(float(sz))
-            if side == 0 or coin not in MEMESET:
-                continue
-            cons[cons_key(coin, side)].append(w)
-    for k in cons:
-        cons[k] = sorted(set(cons[k]))
-    return cons
-
-
-def confidence(k, wallets, finals):
-    score = 5
-    if k >= 3:
-        score += 2
-    if k >= 4:
-        score += 1
-    if any(w in finals for w in wallets):
-        score += 1
-    return score
-
-
-def atr14(candles):
-    """Wilder ATR(14) from 1h candles: list of dicts with h, l, c."""
-    if not candles or len(candles) < 15:
-        return None
-    rows = candles[-15:]
-    prev = float(rows[0]["c"])
-    trs = []
-    for row in rows[1:]:
-        h, l, c = float(row["h"]), float(row["l"]), float(row["c"])
-        trs.append(max(h - l, abs(h - prev), abs(l - prev)))
-        prev = c
-    if len(trs) < 14:
-        return None
-    return sum(trs[-14:]) / 14.0
-
-
-def candle_cache_get(cache, coin, now):
-    hit = cache.get(coin)
-    if hit and now - hit[0] < 10 * 60 * 1000:
-        return hit[1]
-    end = now
-    start = end - 80 * 3600 * 1000
-    raw = hl({"type": "candleSnapshot", "req": {
-        "coin": coin, "interval": "1h", "startTime": start, "endTime": end,
-    }}, 60)
-    rows = raw if isinstance(raw, list) else []
-    cache[coin] = (now, rows)
-    return rows
-
-
-def pumped_48h(rows):
-    if not rows or len(rows) < 49:
-        return False
-    try:
-        old = float(rows[-49]["c"])
-        new = float(rows[-1]["c"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    if old <= 0:
-        return False
-    return (new / old - 1) >= PUMP_48H
-
-
-def mid_price(mids, coin):
-    raw = (mids or {}).get(coin)
-    try:
-        px = float(raw)
-    except (TypeError, ValueError):
-        return None
-    if px <= 0 or math.isnan(px):
-        return None
-    return px
-
-
-def levels(entry, side, atr):
-    dist = SL_ATR * atr
-    if dist <= 0 or entry <= 0:
-        return None
-    if side == 1:
-        sl = entry - dist
-        risk = entry - sl
-        tp1 = entry + TP1_R * risk
-        tp2 = entry + TP2_R * risk
-    else:
-        sl = entry + dist
-        risk = sl - entry
-        tp1 = entry - TP1_R * risk
-        tp2 = entry - TP2_R * risk
-    if sl <= 0 or tp1 <= 0 or tp2 <= 0:
-        return None
-    notional = RISK_USD * entry / risk
-    return {"sl": sl, "tp1": tp1, "tp2": tp2, "notional": notional, "atr": atr}
-
-
-def already_sent(st, event_id):
-    return event_id in (st.get("sent") or [])
-
-
-def remember(st, event_id):
-    st.setdefault("sent", []).append(event_id)
-
-
-def post_webhook(ev):
+# ---------------- eventos ----------------
+def _webhook_on():
     token = os.environ.get("COPYHL_WEBHOOK_TOKEN") or ""
     url = os.environ.get("COPY_HL_WEBHOOK_URL") or ""
-    summary = f"evento {ev.get('type')} {ev.get('coin', '')} {ev.get('event_id', '')}"
+    return bool(token and url)
+
+def post(ev):
+    token = os.environ.get("COPYHL_WEBHOOK_TOKEN") or ""
+    url = os.environ.get("COPY_HL_WEBHOOK_URL") or ""
     if not token or not url:
-        print(f"webhook sin token, solo log: {summary}", flush=True)
-        return "logged"
-    body = json.dumps({"events": [ev]}).encode()
-    req = urllib.request.Request(
-        url, data=body, method="POST",
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
-    )
+        return "outbox_only"
+    body = json.dumps({"events": [ev]}, ensure_ascii=False).encode()
+    hdr = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            print(f"webhook {resp.status} {summary}", flush=True)
-            return "posted"
-    except urllib.error.HTTPError as e:
-        print(f"webhook HTTP {e.code} {summary}", flush=True)
-        return "post_failed"
+        req = urllib.request.Request(url, body, hdr, method="POST")
+        with urllib.request.urlopen(req, timeout=20) as r: return f"http_{r.status}"
+    except urllib.error.HTTPError as e: return f"http_{e.code}"
+    except Exception as e: return "error_" + type(e).__name__
+
+def _ensure_parent(path):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+def emit(ev):
+    ev.update(paper=True, source="copy_hl_live", solo_papel="Solo papel (simulación). No es una recomendación de dinero real.")
+    with LOCK:
+        ids = ST.setdefault("event_ids", [])
+        if ev["event_id"] in ids: return
+        ids.append(ev["event_id"]); ST["event_ids"] = ids[-5000:]
+    st = post(ev)
+    rec = {"received_at": iso(now_ms()), "received_at_madrid": datetime.now(MAD).isoformat(timespec="milliseconds"),
+           "source": "copy_hl_live", "post_status": st, "payload": ev}
+    _ensure_parent(OUTBOX); _ensure_parent(BOOKS_JSONL)
+    with open(OUTBOX, "a") as f: f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    with open(BOOKS_JSONL, "a") as f: f.write(json.dumps({k: rec[k] for k in ("received_at", "received_at_madrid", "source", "payload")}, ensure_ascii=False) + "\n")
+    HB["events"] += 1
+    log("EVENTO", ev["type"], ev.get("coin"), ev.get("side"), ev.get("exit_reason") or "", st)
+
+def maybe_gap():
+    """One copy_hl_engine_gap if the previous heartbeat is older than 30 minutes."""
+    if not os.path.exists(HEART):
+        return None
+    try:
+        with open(HEART, encoding="utf-8") as f:
+            hb = json.load(f)
     except Exception:
-        print(f"webhook error {summary}", flush=True)
-        return "post_failed"
-
-
-def emit(st, ev):
-    ev = dict(ev)
-    ev.setdefault("ts", now_ms())
-    ev.setdefault("at_madrid", madrid_iso(ev["ts"]))
-    ev.setdefault("source", "copy_hl")
-    eid = ev.get("event_id")
-    if not eid:
-        eid = hashlib.sha256(json.dumps(ev, sort_keys=True, default=str).encode()).hexdigest()[:24]
-        ev["event_id"] = eid
-    if already_sent(st, eid):
-        return False
-    remember(st, eid)
-    root = base_dir()
-    append_jsonl(os.path.join(root, "outbox", "events.jsonl"), ev)
-    append_jsonl(os.path.join(root, "events", "events.jsonl"), ev)
-    append_jsonl(os.path.join(root, "paper_books.jsonl"), ev)
-    post_webhook(ev)
-    return True
-
-
-def write_heartbeat(st):
-    payload = {
-        "ts": now_ms(),
-        "at_madrid": madrid_iso(),
-        "open_filtrado": len(st.get("filtrado") or {}),
-        "open_espejo": len(st.get("espejo") or {}),
-    }
-    atomic_write(os.path.join(base_dir(), "heartbeat.json"), json.dumps(payload))
-    return payload
-
-
-def maybe_gap(st):
-    path = os.path.join(base_dir(), "heartbeat.json")
-    hb = load_json(path, None)
-    if not isinstance(hb, dict) or not hb.get("ts"):
         return None
-    age_ms = now_ms() - int(hb["ts"])
-    if age_ms <= GAP_SEC * 1000:
+    ts = hb.get("now") or hb.get("started")
+    if not ts:
         return None
-    if st.get("gap_for") == hb["ts"]:
+    age_ms = now_ms() - int(ts)
+    if age_ms <= 30 * 60 * 1000:
         return None
-    gap_sec = int(age_ms / 1000)
-    ev = {
-        "type": "copy_hl_engine_gap",
-        "event_id": f"gap|{hb['ts']}",
-        "gap_sec": gap_sec,
-        "gap_min": round(gap_sec / 60, 1),
-        "heartbeat_ts": hb["ts"],
-        "heartbeat_at": hb.get("at_madrid"),
-    }
-    emit(st, ev)
-    st["gap_for"] = hb["ts"]
+    eid = f"copy_hl_engine_gap:{int(ts)}"
+    with LOCK:
+        if eid in ST.get("event_ids", []):
+            return None
+    ev = {"type": "copy_hl_engine_gap", "event_id": eid, "gap_sec": int(age_ms / 1000),
+          "gap_min": round(age_ms / 60000, 1), "heartbeat_ts": int(ts), "coin": None, "side": None}
+    emit(ev)
+    save_state()
     return ev
 
+def px_entry(mid, side): return mid * (1 + SLIP * side)
+def px_exit(mid, side): return mid * (1 - SLIP * side)
 
-def apply_wallet_positions(st, wallet, positions, mids, finals, fil_wallets, esp_wallets, candles):
-    """Update one wallet snap and emit espejo open/close/flip for sign changes."""
-    old = dict((st.get("snap") or {}).get(wallet) or {})
-    positions = dict(positions)
-    st.setdefault("seen_wallet", {})[wallet] = now_ms()
-    if wallet in esp_wallets:
-        coins = set(old) | set(positions)
-        for coin in list(coins):
-            if coin not in MEMESET:
-                continue
-            old_s = sign_of(float(old.get(coin) or 0))
-            new_s = sign_of(float(positions.get(coin) or 0))
-            if old_s == new_s:
-                continue
-            px = mid_price(mids, coin)
-            key = f"{wallet}|{coin}"
-            if new_s != 0 and not px:
-                # Keep the previous size so the next pass still sees the transition.
-                if coin in old:
-                    positions[coin] = old[coin]
-                else:
-                    positions.pop(coin, None)
-                print(f"espejo espera precio {coin}", flush=True)
-                continue
-            if old_s != 0 and key in (st.get("espejo") or {}):
-                close_espejo(st, key, "flip" if new_s != 0 else "flat", px)
-            if new_s != 0:
-                open_espejo(st, wallet, coin, old_s, new_s, px, positions.get(coin))
-    st.setdefault("snap", {})[wallet] = positions
+# ---------------- libro espejo ----------------
+def espejo_open(w, coin, side, sig_t, why):
+    mid = MIDS.get(coin)
+    if not mid: log("espejo sin precio", coin); return
+    e = px_entry(mid, side); t = now_ms()
+    key = f"{w}|{coin}"
+    pos = dict(wallet=w, coin=coin, side=side, entry=e, entry_t=t, signal_t=sig_t, size=ESPEJO_NOTIONAL / e)
+    ST["espejo"][key] = pos
+    emit({"type": "copy_hl_espejo_fill", "book": "copy_hl_espejo", "coin": coin, "side": "long" if side > 0 else "short",
+          "side_label": "largo" if side > 0 else "corto", "wallet": short(w), "entry": e, "sl": None, "tp1": None, "tp2": None,
+          "rr": None, "confidence": 3, "notional_usd": ESPEJO_NOTIONAL,
+          "reason": f"Espejo de {short(w)}: {why}. Sin SL/TP; sale cuando sale la wallet.",
+          "signal_time": iso(sig_t), "entry_time": iso(t), "lag_s": round((t - sig_t) / 1000, 1),
+          "event_id": f"copy_hl_espejo_fill:{w}:{coin}:{sig_t}"})
 
+def espejo_close(w, coin, sig_t, reason):
+    key = f"{w}|{coin}"; pos = ST["espejo"].pop(key, None)
+    if not pos: return
+    mid = MIDS.get(coin) or pos["entry"]
+    x = px_exit(mid, pos["side"]); t = now_ms()
+    gross = pos["side"] * (x - pos["entry"]) * pos["size"]
+    fees = FEE * (pos["entry"] + x) * pos["size"]
+    net = gross - fees
+    ST["closed"].append(dict(book="espejo", **pos, exit=x, exit_t=t, net=net, reason=reason))
+    emit({"type": "copy_hl_espejo_exit", "book": "copy_hl_espejo", "coin": coin, "side": "long" if pos["side"] > 0 else "short",
+          "side_label": "largo" if pos["side"] > 0 else "corto", "wallet": short(w), "entry": pos["entry"], "exit": x,
+          "exit_reason": reason, "pnl_usd": round(net, 4), "pnl_pct": round(100 * net / ESPEJO_NOTIONAL, 3),
+          "sl": None, "tp1": None, "tp2": None, "rr": None, "confidence": 3,
+          "reason": f"La wallet {short(w)} {'cerró' if reason == 'wallet_cerro' else 'dio la vuelta' if reason == 'wallet_flip' else reason}.",
+          "signal_time": iso(sig_t), "entry_time": iso(pos["entry_t"]), "exit_time": iso(t), "lag_s": round((t - sig_t) / 1000, 1),
+          "event_id": f"copy_hl_espejo_exit:{w}:{coin}:{pos['signal_t']}"})
 
-def _last_close(st, key):
-    return int((st.get("last_close") or {}).get(key) or 0)
+# ---------------- libro filtrado ----------------
+def holders(coin, side):
+    fp, _ = pool()
+    return sorted(w for w in fp if (ST["snap"].get(w, {}).get(coin, 0) * side) > 0)
 
+def conf(k, hs):
+    c = 5 + (2 if k >= 3 else 0) + (1 if k >= 4 else 0) + (1 if set(hs) & set(CFG["finalists"]) else 0)
+    return min(c, 9)
 
-def _mark_close(st, key, ts):
-    st.setdefault("last_close", {})[key] = int(ts)
+def filtrado_try_open(coin, side, sig_t, hs):
+    if coin in ST["filtrado"]: return
+    mid = MIDS.get(coin)
+    if not mid: return
+    try:
+        c = candles_1h(coin, 60)
+    except Exception as e:
+        log("velas", coin, e); return
+    a = atr14(c)
+    if not a: log("filtrado sin ATR", coin); return
+    up48 = None
+    if len(c) >= 49: up48 = c[-1][4] / c[-49][4] - 1
+    if side < 0 and up48 is not None and up48 > PUMP_MAX:
+        log("filtrado bloqueado: corto contra pump", coin, round(up48 * 100, 1)); return
+    e = px_entry(mid, side); R = SL_ATR * a
+    sl = e - side * R; tp1 = e + side * TP1_R * R; tp2 = e + side * TP2_R * R
+    size = RISK_USD / R; t = now_ms(); k = len(hs); cf = conf(k, hs)
+    ST["filtrado"][coin] = dict(coin=coin, side=side, entry=e, entry_t=t, signal_t=sig_t, sl=sl, sl0=sl, tp1=tp1, tp2=tp2,
+                                R=R, size=size, k=k, holders=hs, conf=cf, tp1_done=False, realized=0.0, atr=a, up48=up48)
+    emit({"type": "copy_hl_filtrado_fill", "book": "copy_hl_filtrado", "coin": coin, "side": "long" if side > 0 else "short",
+          "side_label": "largo" if side > 0 else "corto", "entry": e, "sl": sl, "tp1": tp1, "tp2": tp2, "rr": TP1_R, "rr_tp2": TP2_R,
+          "confidence": cf, "k": k, "holders": [short(h) for h in hs], "atr_1h": a, "up48_pct": None if up48 is None else round(100 * up48, 1),
+          "risk_usd": RISK_USD, "size_coins": size,
+          "reason": f"Consenso: {k} wallets del pool {'largas' if side > 0 else 'cortas'} a la vez en {coin}"
+                    + (" (refuerzo k≥3)" if k >= 3 else "") + ". SL 1,5 ATR, TP1 2R (50 %), TP2 3R, máx 72 h.",
+          "signal_time": iso(sig_t), "entry_time": iso(t), "lag_s": round((t - sig_t) / 1000, 1),
+          "event_id": f"copy_hl_filtrado_fill:{coin}:{sig_t}"})
 
+def filtrado_close(coin, px, reason, frac=1.0):
+    p = ST["filtrado"].get(coin)
+    if not p: return
+    side = p["side"]; t = now_ms()
+    part = frac if not p["tp1_done"] or frac == 1.0 else 1.0
+    qty_frac = (0.5 if p["tp1_done"] else 1.0) if frac == 1.0 else frac
+    r_part = qty_frac * (side * (px - p["entry"]) / p["R"]) - qty_frac * FEE * (p["entry"] + px) * p["size"] / RISK_USD
+    p["realized"] += r_part
+    if frac < 1.0:
+        p["tp1_done"] = True; p["sl"] = p["entry"]  # SL a break-even
+        log("filtrado TP1 parcial", coin, round(r_part, 2)); return
+    ST["filtrado"].pop(coin)
+    r = p["realized"]; net = r * RISK_USD
+    ST["closed"].append(dict(book="filtrado", **p, exit=px, exit_t=t, r=r, net=net, reason=reason))
+    txt = {"sl": "Stop loss", "tp2": "TP2 alcanzado", "be": "Stop en break-even tras TP1", "consenso": "El consenso bajó de 2 wallets",
+           "tiempo": "Salida por tiempo (72 h)"}.get(reason, reason)
+    emit({"type": "copy_hl_filtrado_exit", "book": "copy_hl_filtrado", "coin": coin, "side": "long" if side > 0 else "short",
+          "side_label": "largo" if side > 0 else "corto", "entry": p["entry"], "exit": px, "sl": p["sl0"], "tp1": p["tp1"], "tp2": p["tp2"],
+          "rr": TP1_R, "confidence": p["conf"], "tp1_hit": p["tp1_done"], "exit_reason": reason, "r": round(r, 3), "pnl_usd": round(net, 4),
+          "reason": txt, "signal_time": iso(p["signal_t"]), "entry_time": iso(p["entry_t"]), "exit_time": iso(t),
+          "event_id": f"copy_hl_filtrado_exit:{coin}:{p['signal_t']}"})
 
-def open_espejo(st, wallet, coin, old_side, side, px, sz):
-    if not px:
-        print(f"espejo sin precio {coin}", flush=True)
-        return False
-    key = f"{wallet}|{coin}"
-    # Id is stable across a retry (last_close is only saved with the state)
-    # and changes after a real close, so the next open is a new alert.
-    eid = f"espejo|{wallet}|{coin}|{old_side}->{side}|{_last_close(st, key)}"
-    book = st.setdefault("espejo", {})
-    if key in book and book[key].get("side") == side:
-        return
-    book[key] = {
-        "wallet": wallet, "coin": coin, "side": side, "entry": px,
-        "notional": ESPEJO_NOTIONAL, "opened_at": now_ms(),
-    }
-    emit(st, {
-        "type": "copy_hl_espejo_open",
-        "event_id": eid,
-        "book": "copy_hl_espejo",
-        "wallet": wallet,
-        "coin": coin,
-        "side": "long" if side == 1 else "short",
-        "entry": px,
-        "notional": ESPEJO_NOTIONAL,
-        "wallet_sz": sz,
-    })
-    return True
+def check_levels():
+    for coin in list(ST["filtrado"]):
+        p = ST["filtrado"][coin]; m = MIDS.get(coin)
+        if not m: continue
+        s = p["side"]
+        if (m - p["sl"]) * s <= 0:
+            filtrado_close(coin, p["sl"] * (1 - SLIP * s), "be" if p["tp1_done"] else "sl")
+        elif not p["tp1_done"] and (m - p["tp1"]) * s >= 0:
+            filtrado_close(coin, p["tp1"], "tp1", frac=0.5)
+        elif (m - p["tp2"]) * s >= 0:
+            filtrado_close(coin, p["tp2"], "tp2")
+        elif now_ms() - p["entry_t"] > MAX_HOLD_MS:
+            filtrado_close(coin, px_exit(m, s), "tiempo")
 
-
-def close_espejo(st, key, reason, px):
-    pos = (st.get("espejo") or {}).pop(key, None)
-    if not pos:
-        return
-    side = pos["side"]
-    entry = pos["entry"]
-    pnl = None
-    if px and entry:
-        pnl = (px / entry - 1) * (1 if side == 1 else -1) * pos.get("notional", ESPEJO_NOTIONAL)
-    eid = f"espejo|{pos['wallet']}|{pos['coin']}|{side}->0|{reason}|{pos.get('opened_at')}"
-    _mark_close(st, f"{pos['wallet']}|{pos['coin']}", pos.get("opened_at") or now_ms())
-    emit(st, {
-        "type": "copy_hl_espejo_close",
-        "event_id": eid,
-        "book": "copy_hl_espejo",
-        "wallet": pos["wallet"],
-        "coin": pos["coin"],
-        "side": "long" if side == 1 else "short",
-        "reason": reason,
-        "entry": entry,
-        "exit": px,
-        "notional": pos.get("notional", ESPEJO_NOTIONAL),
-        "pnl_usd": None if pnl is None else round(pnl, 4),
-    })
-    st.setdefault("closed", []).append({"book": "espejo", "coin": pos["coin"], "reason": reason, "ts": now_ms()})
-
-
-def sync_filtrado(st, cons_new, mids, finals, candles):
-    cons_old = st.get("cons") or {}
-    for coin in MEME_COINS:
-        for side in (1, -1):
-            key = cons_key(coin, side)
-            old_w = list(cons_old.get(key) or [])
-            new_w = list(cons_new.get(key) or [])
-            old_k, new_k = len(old_w), len(new_w)
-            pos = (st.get("filtrado") or {}).get(coin)
-            if pos and pos.get("side") == side and new_k < K_OPEN:
-                close_filtrado(st, coin, "consensus", mid_price(mids, coin))
-                pos = None
-            held = ((st.get("filtrado") or {}).get(coin) or {}).get("side")
-            if old_k < K_OPEN <= new_k and held != side:
-                other = (st.get("filtrado") or {}).get(coin)
-                if other and other.get("side") != side:
-                    close_filtrado(st, coin, "flip", mid_price(mids, coin))
-                opened = try_open_filtrado(st, coin, side, new_w, mids, finals, candles)
-                if not opened:
-                    # Keep the previous wallet list so the crossing is retried when price/ATR exists.
-                    cons_new[key] = old_w
-    st["cons"] = cons_new
-
-
-def try_open_filtrado(st, coin, side, wallets, mids, finals, candles):
-    if (st.get("filtrado") or {}).get(coin):
-        return False
-    rows = candle_cache_get(candles, coin, now_ms())
-    if side == -1 and pumped_48h(rows):
-        print(f"filtrado corto vetado +100% 48h {coin}", flush=True)
-        return True
-    atr = atr14(rows)
-    px = mid_price(mids, coin)
-    if not px or not atr:
-        print(f"filtrado sin ATR o precio {coin}", flush=True)
-        return False
-    lv = levels(px, side, atr)
-    if not lv:
-        return False
-    k = len(wallets)
-    conf = confidence(k, wallets, finals)
-    eid = f"filtrado|{coin}|{side}|open|{_last_close(st, 'filtrado|' + coin)}|{'|'.join(wallets)}"
-    st.setdefault("filtrado", {})[coin] = {
-        "coin": coin, "side": side, "entry": px, "sl": lv["sl"], "tp1": lv["tp1"], "tp2": lv["tp2"],
-        "atr": lv["atr"], "notional": lv["notional"], "qty_left": 1.0, "be": False,
-        "opened_at": now_ms(), "k": k, "confidence": conf, "wallets": wallets,
-    }
-    emit(st, {
-        "type": "copy_hl_filtrado_open",
-        "event_id": eid,
-        "book": "copy_hl_filtrado",
-        "coin": coin,
-        "side": "long" if side == 1 else "short",
-        "entry": round(px, 8),
-        "sl": round(lv["sl"], 8),
-        "tp1": round(lv["tp1"], 8),
-        "tp2": round(lv["tp2"], 8),
-        "rr": TP1_R,
-        "rr_tp2": TP2_R,
-        "atr": lv["atr"],
-        "notional": round(lv["notional"], 4),
-        "risk_usd": RISK_USD,
-        "k": k,
-        "confidence": conf,
-        "wallets": wallets,
-    })
-    return True
-
-
-def close_filtrado(st, coin, reason, px, qty_frac=1.0):
-    pos = (st.get("filtrado") or {}).get(coin)
-    if not pos:
-        return
-    frac = min(1.0, max(0.0, qty_frac)) * pos.get("qty_left", 1.0)
-    if frac <= 0:
-        return
-    side = pos["side"]
-    entry = pos["entry"]
-    notional = pos.get("notional", 0) * frac
-    pnl = None
-    if px and entry:
-        pnl = (px / entry - 1) * (1 if side == 1 else -1) * notional
-    kind = reason
-    eid = f"filtrado|{coin}|{side}|{kind}|{pos.get('opened_at')}|{round(frac, 2)}"
-    emit(st, {
-        "type": "copy_hl_filtrado_close" if reason != "tp1" else "copy_hl_filtrado_tp1",
-        "event_id": eid,
-        "book": "copy_hl_filtrado",
-        "coin": coin,
-        "side": "long" if side == 1 else "short",
-        "reason": reason,
-        "entry": entry,
-        "exit": px,
-        "frac": round(frac, 4),
-        "notional": round(notional, 4),
-        "pnl_usd": None if pnl is None else round(pnl, 4),
-        "k": pos.get("k"),
-        "confidence": pos.get("confidence"),
-    })
-    pos["qty_left"] = pos.get("qty_left", 1.0) - frac
-    if reason == "tp1":
-        pos["be"] = True
-        pos["sl"] = pos["entry"]
-        pos["qty_left"] = max(0.0, pos["qty_left"])
-        return
-    st.get("filtrado", {}).pop(coin, None)
-    _mark_close(st, "filtrado|" + coin, pos.get("opened_at") or now_ms())
-    st.setdefault("closed", []).append({"book": "filtrado", "coin": coin, "reason": reason, "ts": now_ms()})
-
-
-def mark_hits(st, mids):
-    for coin, pos in list((st.get("filtrado") or {}).items()):
-        px = mid_price(mids, coin)
-        if not px:
-            continue
-        side = pos["side"]
-        sl, tp1, tp2 = pos["sl"], pos["tp1"], pos["tp2"]
-        if side == 1:
-            hit_sl, hit_tp1, hit_tp2 = px <= sl, px >= tp1, px >= tp2
-        else:
-            hit_sl, hit_tp1, hit_tp2 = px >= sl, px <= tp1, px <= tp2
-        if hit_sl:
-            close_filtrado(st, coin, "sl", px)
-            continue
-        if hit_tp2:
-            close_filtrado(st, coin, "tp2", px)
-            continue
-        if hit_tp1 and not pos.get("be"):
-            close_filtrado(st, coin, "tp1", px, qty_frac=0.5)
-        if now_ms() - int(pos.get("opened_at") or now_ms()) >= MAX_HOLD_MS:
-            close_filtrado(st, coin, "time", px)
-
-
-def note_fills(st, wallet, fills):
-    seen = set(st.get("fill_hashes") or [])
-    newest = st.get("fills_cursor", {}).get(wallet)
-    for f in fills or []:
-        hid = f"{f.get('hash')}:{f.get('tid')}"
-        if hid in seen or not f.get("hash"):
-            continue
-        seen.add(hid)
-        st.setdefault("fill_hashes", []).append(hid)
-        try:
-            ts = int(f.get("time") or 0)
-        except (TypeError, ValueError):
-            ts = 0
-        if ts and (newest is None or ts > newest):
-            newest = ts
-        st.setdefault("seen_wallet", {})[wallet] = max(st["seen_wallet"].get(wallet, 0), ts or now_ms())
-    if newest:
-        st.setdefault("fills_cursor", {})[wallet] = newest
-
-
-def fetch_fills(wallet, since):
-    return hl({
-        "type": "userFillsByTime", "user": wallet, "startTime": int(since), "aggregateByTime": False,
-    }, 120)
-
-
-class Engine:
-    def __init__(self):
-        os.makedirs(base_dir(), exist_ok=True)
-        self.cfg = load_config()
-        self.st = load_state()
-        self.mids = {}
-        self.candles = {}
-        self.dirty = set()
-        self.tradable = []
-        self.lock = asyncio.Lock()
-        self.stop = asyncio.Event()
-        started = time.time()
-        raw_max = os.environ.get("COPY_HL_MAX_SECONDS") or ""
-        try:
-            max_sec = int(raw_max) if str(raw_max).strip() else DEFAULT_MAX_SEC
-        except ValueError:
-            max_sec = DEFAULT_MAX_SEC
-        if max_sec <= 0:
-            max_sec = DEFAULT_MAX_SEC
-        self.deadline = started + max_sec
-
-    def wallets(self):
-        return pool_wallets(self.cfg, self.st)
-
-    def timed_out(self):
-        return time.time() >= self.deadline
-
-    async def refresh_wallet(self, wallet):
-        positions = await asyncio.to_thread(fetch_positions, wallet)
-        if positions is None:
+# ---------------- diff de posiciones ----------------
+def apply_snapshot(w, new, sig_t, source):
+    with LOCK:
+        first = w not in ST["seen_wallet"]
+        old = ST["snap"].get(w, {})
+        ST["snap"][w] = new
+        if first:
+            ST["seen_wallet"][w] = now_ms()  # posiciones heredadas: no se copian
             return
-        async with self.lock:
-            fil, esp, fins = self.wallets()
-            apply_wallet_positions(self.st, wallet, positions, self.mids, fins, fil, esp, self.candles)
-            cons = recompute_cons(self.st, fil)
-            sync_filtrado(self.st, cons, self.mids, fins, self.candles)
-            mark_hits(self.st, self.mids)
+        _, ep = pool()
+        changed = set()
+        for coin in set(old) | set(new):
+            o, n = old.get(coin, 0.0), new.get(coin, 0.0)
+            so, sn = (o > 0) - (o < 0), (n > 0) - (n < 0)
+            if so == sn: continue
+            changed.add(coin)
+            if w in ep:
+                if so != 0: espejo_close(w, coin, sig_t, "wallet_flip" if sn != 0 else "wallet_cerro")
+                if sn != 0: espejo_open(w, coin, sn, sig_t, ("abrió " if so == 0 else "dio la vuelta a ") + ("largo" if sn > 0 else "corto") + f" en {coin} ({source})")
+        for coin in changed:
+            for side in (1, -1):
+                hs = holders(coin, side)
+                prev = [x for x in ST.get("cons", {}).get(f"{coin}|{side}", [])]
+                ST.setdefault("cons", {})[f"{coin}|{side}"] = hs
+                if len(hs) >= K and len(prev) < K:
+                    filtrado_try_open(coin, side, sig_t, hs)
+                p = ST["filtrado"].get(coin)
+                if p and p["side"] == side and len(hs) < K:
+                    m = MIDS.get(coin)
+                    if m: filtrado_close(coin, px_exit(m, side), "consenso")
+        save_state()
 
-    async def reconcile(self):
-        fil, esp, _fins = self.wallets()
-        targets = list(dict.fromkeys(self.dirty or fil))
-        self.dirty.clear()
-        if not targets:
-            targets = fil
-        for w in targets:
-            if self.stop.is_set() or self.timed_out():
-                return
-            await self.refresh_wallet(w)
-
-    async def fills_pass(self):
-        fil, esp, _fins = self.wallets()
-        for w in dict.fromkeys(list(fil) + list(esp)):
-            if self.stop.is_set() or self.timed_out():
-                return
-            cursor = int((self.st.get("fills_cursor") or {}).get(w) or (now_ms() - 6 * 3600 * 1000))
-            since = max(0, cursor - 10 * 60 * 1000)
-            fills = await asyncio.to_thread(fetch_fills, w, since)
-            if not isinstance(fills, list):
-                continue
-            async with self.lock:
-                before = len(self.st.get("fill_hashes") or [])
-                note_fills(self.st, w, fills)
-                if len(self.st.get("fill_hashes") or []) != before:
-                    self.dirty.add(w)
-
-    async def on_trades(self, data):
-        fil, esp, _fins = self.wallets()
-        watch = set(fil) | set(esp)
-        dirty = set()
-        for t in data or []:
-            if (t.get("coin") not in MEMESET):
-                continue
-            for u in t.get("users") or []:
-                ul = str(u).lower()
-                if ul in watch:
-                    dirty.add(ul)
-                    async with self.lock:
-                        self.st.setdefault("seen_wallet", {})[ul] = int(t.get("time") or now_ms())
-        for w in dirty:
-            self.dirty.add(w)
-            await self.refresh_wallet(w)
-
-    async def on_mids(self, data):
-        raw = {}
-        if isinstance(data, dict):
-            raw = data.get("mids") if isinstance(data.get("mids"), dict) else data
-        async with self.lock:
-            for coin, px in (raw or {}).items():
-                if coin in MEMESET:
-                    self.mids[coin] = px
-            mark_hits(self.st, self.mids)
-
-    async def tradable_coins(self):
-        if self.tradable:
-            return self.tradable
-        meta = await asyncio.to_thread(hl, {"type": "meta"}, 30)
-        names = set()
-        if isinstance(meta, dict):
-            names = {a.get("name") for a in meta.get("universe") or [] if a.get("name")}
-        if not names:
-            print("meta no disponible; no se suscribe todavía", flush=True)
-            return []
-        # A name that is not listed closes the whole socket (1006). GRIFAAIN/SLERF are examples.
-        self.tradable = [c for c in MEME_COINS if c in names]
-        skipped = [c for c in MEME_COINS if c not in names]
-        if skipped:
-            print("memes no listadas, sin suscripción: " + ",".join(skipped), flush=True)
-        return self.tradable
-
-    async def ws_loop(self):
-        while not self.stop.is_set() and not self.timed_out():
-            coins = await self.tradable_coins()
-            if not coins:
-                await asyncio.sleep(5)
-                continue
-            try:
-                async with websockets.connect(WS, ping_interval=20, max_size=8_000_000) as ws:
-                    for coin in coins:
-                        await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "trades", "coin": coin}}))
-                    await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "allMids"}}))
-                    print(f"WS suscrito {len(coins)} memes + allMids", flush=True)
-                    while not self.stop.is_set() and not self.timed_out():
-                        try:
-                            raw = await asyncio.wait_for(ws.recv(), timeout=25)
-                        except asyncio.TimeoutError:
-                            continue
-                        try:
-                            msg = json.loads(raw)
-                        except json.JSONDecodeError:
-                            continue
-                        ch = msg.get("channel")
-                        if ch == "trades":
-                            await self.on_trades(msg.get("data") or [])
-                        elif ch == "allMids":
-                            await self.on_mids(msg.get("data") or {})
-            except Exception as e:
-                print(f"WS reconexión ({type(e).__name__})", flush=True)
-                await asyncio.sleep(3)
-
-    async def reconcile_loop(self):
-        while not self.stop.is_set() and not self.timed_out():
-            try:
-                await self.reconcile()
-                async with self.lock:
-                    save_state(self.st)
-            except Exception:
-                traceback.print_exc()
-            await asyncio.sleep(60)
-
-    async def fills_loop(self):
-        await asyncio.sleep(15)
-        while not self.stop.is_set() and not self.timed_out():
-            try:
-                await self.fills_pass()
-                if self.dirty:
-                    await self.reconcile()
-                async with self.lock:
-                    save_state(self.st)
-            except Exception:
-                traceback.print_exc()
-            await asyncio.sleep(300)
-
-    async def heartbeat_loop(self):
-        while not self.stop.is_set() and not self.timed_out():
-            async with self.lock:
-                write_heartbeat(self.st)
-                save_state(self.st)
-            await asyncio.sleep(60)
-
-    async def weekly_loop(self):
-        while not self.stop.is_set() and not self.timed_out():
-            now = datetime.now(MAD)
-            week = now.strftime("%G-W%V")
-            if now.weekday() == 0 and now.hour == 6 and self.st.get("week_refresh") != week:
-                print("refresco semanal del pool", flush=True)
-                import subprocess
-
-                def _run_refresh():
-                    return subprocess.run(
-                        [sys.executable, os.path.join(SRC, "refresh_pool.py")],
-                        cwd=SRC, text=True, timeout=3600, capture_output=True,
-                        env={**os.environ, "COPY_HL_BASE": base_dir()},
-                    )
-
-                proc = await asyncio.to_thread(_run_refresh)
-                tail = (proc.stdout or "")[-400:]
-                print(f"refresh rc={proc.returncode} {tail}", flush=True)
-                async with self.lock:
-                    self.cfg = load_config()
-                    path = os.path.join(base_dir(), "dropped.json")
-                    if os.path.exists(path):
-                        self.st["dropped"] = load_json(path, [])
-                    self.st["week_refresh"] = week
-                    save_state(self.st)
-            await asyncio.sleep(30)
-
-    async def run(self):
-        async with self.lock:
-            gap = maybe_gap(self.st)
-            if gap:
-                print(f"hueco del motor {gap['gap_min']} min", flush=True)
-            write_heartbeat(self.st)
-            save_state(self.st)
-        tasks = [
-            asyncio.create_task(self.ws_loop()),
-            asyncio.create_task(self.reconcile_loop()),
-            asyncio.create_task(self.fills_loop()),
-            asyncio.create_task(self.heartbeat_loop()),
-            asyncio.create_task(self.weekly_loop()),
-        ]
+DIRTY = {}
+def worker():
+    while True:
         try:
-            while not self.timed_out():
-                await asyncio.sleep(1)
-        finally:
-            self.stop.set()
-            for t in tasks:
-                t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            async with self.lock:
-                write_heartbeat(self.st)
-                save_state(self.st)
-            print("motor parado, estado guardado", flush=True)
+            items = []
+            with LOCK:
+                for w, t in list(DIRTY.items()):
+                    items.append((w, t)); DIRTY.pop(w)
+            for w, t in items:
+                try: apply_snapshot(w, positions(w), t, "ws")
+                except Exception as e: log("worker", short(w), e); DIRTY.setdefault(w, t)
+            with LOCK:
+                check_levels()
+            time.sleep(0.5)
+        except Exception:
+            log("worker error", traceback.format_exc()[-300:]); time.sleep(2)
 
+def reconcile_loop():
+    while True:
+        try:
+            fp, ep = pool()
+            for w in sorted(set(fp) | set(ep)):
+                apply_snapshot(w, positions(w), now_ms(), "reconcile")
+            HB["last_reconcile"] = now_ms()
+            if not MIDS or now_ms() - HB["last_mids"] > 30000:
+                m = hl({"type": "allMids"}, 2); MIDS.update({k: float(v) for k, v in m.items() if k in MEMESET})
+        except Exception as e:
+            log("reconcile", e)
+        time.sleep(60)
+
+def fills_check_loop():
+    """Red de seguridad: fills nuevos por userFillsByTime (dedupe por hash+tid). Si hay fills de memes que el WS no marcó,
+    fuerza un snapshot de esa wallet."""
+    while True:
+        time.sleep(300)
+        try:
+            fp, ep = pool(); missed = 0
+            for w in sorted(set(fp) | set(ep)):
+                since = ST["fills_cursor"].get(w, now_ms() - 600_000)
+                fs = hl({"type": "userFillsByTime", "user": w, "startTime": since, "aggregateByTime": False}, 21)
+                hs = set(ST["fill_hashes"]); new_meme = False
+                for f in fs or []:
+                    key = f"{f['hash']}:{f['tid']}"
+                    if key in hs: continue
+                    ST["fill_hashes"].append(key)
+                    if f["coin"] in MEMESET: new_meme = True
+                    ST["fills_cursor"][w] = max(ST["fills_cursor"].get(w, 0), int(f["time"]) + 1)
+                ST["fills_cursor"].setdefault(w, since)
+                if new_meme:
+                    missed += 1
+                    with LOCK: DIRTY.setdefault(w, now_ms())
+            HB["last_fills_check"] = now_ms(); HB["fills_check_wallets_with_new"] = missed
+            save_state()
+        except Exception as e:
+            log("fills_check", e)
+
+def weekly_refresh_loop():
+    """Lunes 06:00-06:59 Madrid: ejecuta refresh_pool.py una vez por semana ISO; cierra espejos de wallets retiradas."""
+    import subprocess
+    while True:
+        try:
+            n = datetime.now(MAD); wk = n.strftime("%G-W%V")
+            if n.weekday() == 0 and n.hour == 6 and ST.get("last_refresh_week") != wk:
+                r = subprocess.run([sys.executable, os.path.join(SRC, "refresh_pool.py")], capture_output=True, text=True, timeout=3600)
+                log("refresco semanal:", (r.stdout or r.stderr)[-300:])
+                with LOCK:
+                    ST["last_refresh_week"] = wk
+                    fp, ep = pool()
+                    for key in list(ST["espejo"]):
+                        w, coin = key.split("|")
+                        if w not in ep: espejo_close(w, coin, now_ms(), "wallet_retirada")
+                    save_state()
+        except Exception as e:
+            log("refresh", e)
+        time.sleep(300)
+
+def heartbeat_loop():
+    while True:
+        try:
+            hb = dict(HB, now=now_ms(), now_madrid=datetime.now(MAD).isoformat(timespec="seconds"),
+                      open_filtrado=list(ST["filtrado"]), open_espejo=list(ST["espejo"]), pid=os.getpid())
+            tmp = HEART + ".tmp"; json.dump(hb, open(tmp, "w")); os.replace(tmp, HEART)
+        except Exception as e:
+            log("heartbeat", e)
+        time.sleep(10)
+
+def _max_seconds():
+    raw = (os.environ.get("COPY_HL_MAX_SECONDS") or "").strip()
+    try:
+        n = int(raw) if raw else DEFAULT_MAX_SEC
+    except ValueError:
+        n = DEFAULT_MAX_SEC
+    return DEFAULT_MAX_SEC if n <= 0 else n
+
+def _shutdown_after(seconds):
+    time.sleep(seconds)
+    log("parada programada tras", seconds, "s; guardando estado")
+    try:
+        save_state()
+        hb = dict(HB, now=now_ms(), now_madrid=datetime.now(MAD).isoformat(timespec="seconds"),
+                  open_filtrado=list(ST["filtrado"]), open_espejo=list(ST["espejo"]), pid=os.getpid())
+        tmp = HEART + ".tmp"; json.dump(hb, open(tmp, "w")); os.replace(tmp, HEART)
+    except Exception:
+        log("parada", traceback.format_exc()[-200:])
+    os._exit(0)
+
+async def ws_main():
+    fp, ep = pool(); watch = set(fp) | set(ep)
+    meta = hl({"type": "meta"}, 20)
+    listed = {u["name"] for u in meta["universe"] if not u.get("isDelisted")}
+    coins = [c for c in MEMES if c in listed and c not in SKIP_COINS]
+    log("WS memes suscritas:", len(coins), "wallets vigiladas:", len(watch))
+    while True:
+        try:
+            async with websockets.connect(WS, ping_interval=20, max_size=None) as ws:
+                await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "allMids"}}))
+                for c in coins:
+                    await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "trades", "coin": c}}))
+                while True:
+                    msg = json.loads(await asyncio.wait_for(ws.recv(), 90))
+                    HB["last_ws_msg"] = now_ms()
+                    ch = msg.get("channel")
+                    if ch == "allMids":
+                        mids = msg["data"].get("mids", {})
+                        MIDS.update({k: float(v) for k, v in mids.items() if k in MEMESET}); HB["last_mids"] = now_ms()
+                    elif ch == "trades":
+                        for t in msg["data"]:
+                            for u in t.get("users") or []:
+                                u = u.lower()
+                                if u in watch:
+                                    HB["ws_trades_pool"] += 1
+                                    with LOCK: DIRTY.setdefault(u, int(t["time"]))
+        except Exception as e:
+            HB["ws_reconnects"] += 1
+            log("WS reconecta:", type(e).__name__, str(e)[:100]); await asyncio.sleep(3)
 
 def main():
-    try:
-        asyncio.run(Engine().run())
-    except KeyboardInterrupt:
-        print("interrupción, saliendo", flush=True)
-
+    os.makedirs(D, exist_ok=True)
+    maybe_gap()
+    log("copy_hl_live arranca (solo papel). Webhook:",
+        "configurado (webhook configured)" if _webhook_on() else "no configurado (solo outbox + paper_books.jsonl)")
+    threading.Thread(target=_shutdown_after, args=(_max_seconds(),), daemon=True).start()
+    m = hl({"type": "allMids"}, 2); MIDS.update({k: float(v) for k, v in m.items() if k in MEMESET})
+    fp, ep = pool()
+    for w in sorted(set(fp) | set(ep)):  # snapshot inicial (posiciones previas = heredadas, no se copian)
+        try: apply_snapshot(w, positions(w), now_ms(), "init")
+        except Exception as e: log("init", short(w), e)
+    ST.setdefault("cons", {})
+    for coin in MEMES:
+        for side in (1, -1): ST["cons"][f"{coin}|{side}"] = holders(coin, side)
+    save_state()
+    for fn in (worker, reconcile_loop, fills_check_loop, heartbeat_loop, weekly_refresh_loop):
+        threading.Thread(target=fn, daemon=True).start()
+    asyncio.run(ws_main())
 
 if __name__ == "__main__":
     main()

@@ -167,7 +167,7 @@ carry_copy_hl() {
   local rel tmp
   while IFS= read -r rel; do
     case "$rel" in
-      copy_hl/state.json|copy_hl/dropped.json|copy_hl/pool_changes.csv|copy_hl/heartbeat.json|copy_hl/config.json|copy_hl/paper_books.jsonl) ;;
+      copy_hl/state.json|copy_hl/dropped.json|copy_hl/pool_changes.csv|copy_hl/heartbeat.json|copy_hl/config.json|copy_hl/paper_books.jsonl|copy_hl/events.jsonl) ;;
       copy_hl/events/*.jsonl|copy_hl/outbox/*.jsonl) ;;
       *) continue ;;
     esac
@@ -399,7 +399,7 @@ while IFS= read -r f; do
     data/liq_trades_log/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv) ;;
     data/liq_tape_log/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv) ;;
     data/listings_log.csv|data/listings_snapshot.json) ;;
-    copy_hl/state.json|copy_hl/dropped.json|copy_hl/pool_changes.csv|copy_hl/heartbeat.json|copy_hl/config.json|copy_hl/paper_books.jsonl) ;;
+    copy_hl/state.json|copy_hl/dropped.json|copy_hl/pool_changes.csv|copy_hl/heartbeat.json|copy_hl/config.json|copy_hl/paper_books.jsonl|copy_hl/events.jsonl) ;;
     copy_hl/events/*.jsonl|copy_hl/outbox/*.jsonl) ;;
     *)
       echo "Ruta inesperada en el estado: $f" >&2
