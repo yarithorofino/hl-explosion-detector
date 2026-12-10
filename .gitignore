@@ -25,3 +25,11 @@ data/delta_tape.json
 data/*.json.tmp
 signals/*.tmp
 signals/explosion_alerts.jsonl
+copy_hl/state.json
+copy_hl/dropped.json
+copy_hl/heartbeat.json
+copy_hl/pool_changes.csv
+copy_hl/paper_books.jsonl
+copy_hl/events/
+copy_hl/outbox/
+copy_hl/.lock

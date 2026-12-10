@@ -148,6 +148,50 @@ add_blob() {
   git update-index --add --cacheinfo "100644,${blob},${path}"
 }
 
+# Keep copy_hl/ from the current detector-state tip. This rewrite must not
+# delete that folder when Paper 4h or the detector publishes its own tree.
+strip_copy_hl() {
+  local f
+  while IFS= read -r f; do
+    case "$f" in
+      copy_hl/*) git update-index --force-remove "$f" ;;
+    esac
+  done < <(git ls-files)
+}
+
+carry_copy_hl() {
+  if ! git fetch --no-tags --depth=1 origin "refs/heads/detector-state:refs/remotes/origin/detector-state"; then
+    echo "No se pudo leer el árbol de detector-state para conservar copy_hl." >&2
+    return 1
+  fi
+  local rel tmp
+  while IFS= read -r rel; do
+    case "$rel" in
+      copy_hl/state.json|copy_hl/dropped.json|copy_hl/pool_changes.csv|copy_hl/heartbeat.json|copy_hl/config.json|copy_hl/paper_books.jsonl) ;;
+      copy_hl/events/*.jsonl|copy_hl/outbox/*.jsonl) ;;
+      *) continue ;;
+    esac
+    tmp=$(mktemp)
+    if git show "origin/detector-state:${rel}" > "$tmp"; then
+      add_blob "$rel" "$tmp"
+    fi
+    rm -f "$tmp"
+  done < <(git ls-tree -r --name-only origin/detector-state)
+}
+
+seal_commit() {
+  TREE=$(git write-tree)
+  if [[ -n "$EXTRA" ]]; then
+    COMMIT=$(git commit-tree "$TREE" -m "$MSG" -m "$EXTRA")
+  else
+    COMMIT=$(git commit-tree "$TREE" -m "$MSG")
+  fi
+  if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Commit de estado inválido; no se guarda." >&2
+    exit 1
+  fi
+}
+
 add_dated_csvs() {
   local dir="$1"
   local label="$2"
@@ -325,10 +369,17 @@ No edites estos ficheros: el siguiente ciclo los sustituye.
   Trades públicos que traen marca de liquidación, si el payload la trae.
 - data/liq_tape_log/AAAA-MM-DD.csv
   Muestra de la cinta pública: duración, trades vistos y cuántos venían marcados.
+- copy_hl/
+  Estado del paper copy_hl (state.json, libros, heartbeat, outbox). Lo conserva este guardado; no lo borra.
 
 No hay secretos aquí. La URL del webhook no se guarda en el repositorio.
 EOF
 add_blob "LEEME.txt" "$LEEME"
+
+if ! carry_copy_hl; then
+  echo "No se guarda: hace falta el tip actual para no borrar copy_hl." >&2
+  exit 1
+fi
 
 while IFS= read -r f; do
   case "$f" in
@@ -348,6 +399,8 @@ while IFS= read -r f; do
     data/liq_trades_log/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv) ;;
     data/liq_tape_log/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv) ;;
     data/listings_log.csv|data/listings_snapshot.json) ;;
+    copy_hl/state.json|copy_hl/dropped.json|copy_hl/pool_changes.csv|copy_hl/heartbeat.json|copy_hl/config.json|copy_hl/paper_books.jsonl) ;;
+    copy_hl/events/*.jsonl|copy_hl/outbox/*.jsonl) ;;
     *)
       echo "Ruta inesperada en el estado: $f" >&2
       exit 1
@@ -357,9 +410,6 @@ done < <(git ls-files)
 
 git ls-files --error-unmatch data/detector_state.json >/dev/null
 
-TREE=$(git write-tree)
-unset GIT_INDEX_FILE
-
 MSG="chore: actualizar estado del detector"
 if [[ -n "${GITHUB_RUN_ID:-}" ]]; then
   MSG="$MSG (run ${GITHUB_RUN_ID})"
@@ -368,17 +418,7 @@ EXTRA=""
 if [[ -f data/run_summary.txt ]]; then
   EXTRA=$(head -n 1 data/run_summary.txt | tr -cd '[:alnum:][:space:]=_,.\[\]-' | cut -c1-200)
 fi
-
-if [[ -n "$EXTRA" ]]; then
-  COMMIT=$(git commit-tree "$TREE" -m "$MSG" -m "$EXTRA")
-else
-  COMMIT=$(git commit-tree "$TREE" -m "$MSG")
-fi
-
-if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "Commit de estado inválido; no se guarda." >&2
-  exit 1
-fi
+seal_commit
 
 remote_sha() {
   git ls-remote --heads origin detector-state | awk '$2=="refs/heads/detector-state" {print $1; exit}'
@@ -407,7 +447,7 @@ try_push() {
 }
 
 pushed=0
-for i in 1 2 3 4; do
+for i in 1 2 3 4 5 6; do
   if try_push; then
     pushed=1
     break
@@ -418,7 +458,7 @@ for i in 1 2 3 4; do
   set -e
   if [[ $read_rc -ne 0 ]]; then
     echo "No se pudo releer detector-state tras un fallo de push (intento ${i})." >&2
-    if [[ "$i" -eq 4 ]]; then
+    if [[ "$i" -eq 6 ]]; then
       exit 1
     fi
     sleep $((i * 2))
@@ -435,10 +475,17 @@ for i in 1 2 3 4; do
     exit 1
   fi
   if [[ -n "$EXPECTED" && "$now" != "$EXPECTED" ]]; then
-    echo "La rama detector-state cambió mientras se guardaba. No se pisa." >&2
-    exit 1
+    echo "detector-state avanzó. Se vuelve a leer copy_hl y se reintenta (intento ${i})."
+    strip_copy_hl
+    if ! carry_copy_hl; then
+      echo "No se pudo conservar copy_hl tras el avance del remoto." >&2
+      exit 1
+    fi
+    seal_commit
+    EXPECTED=$now
+    continue
   fi
-  if [[ "$i" -eq 4 ]]; then
+  if [[ "$i" -eq 6 ]]; then
     echo "No se pudo guardar el estado en detector-state." >&2
     exit 1
   fi
@@ -458,4 +505,5 @@ if [[ -n "$after" && "$after" != "$COMMIT" ]]; then
   exit 1
 fi
 
+unset GIT_INDEX_FILE || true
 echo "Estado guardado en la rama detector-state (${COMMIT})."
