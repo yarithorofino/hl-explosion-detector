@@ -71,6 +71,7 @@ build_commit() {
   add_one heartbeat.json "$BASE/heartbeat.json"
   add_one config.json "$BASE/config.json"
   add_one paper_books.jsonl "$BASE/paper_books.jsonl"
+  add_one events.jsonl "$BASE/events.jsonl"
   local sub f base
   for sub in events outbox; do
     if [[ -d "$BASE/$sub" ]]; then

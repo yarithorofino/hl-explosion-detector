@@ -58,7 +58,7 @@ for rel in listing.stdout.splitlines():
         continue
     ok = name in {
         "state.json", "dropped.json", "pool_changes.csv", "heartbeat.json",
-        "config.json", "paper_books.jsonl",
+        "config.json", "paper_books.jsonl", "events.jsonl",
     } or (
         (name.startswith("events/") or name.startswith("outbox/")) and name.endswith(".jsonl")
     )
