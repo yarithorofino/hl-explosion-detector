@@ -459,6 +459,174 @@ async def ws_main():
             HB["ws_reconnects"] += 1
             log("WS reconecta:", type(e).__name__, str(e)[:100]); await asyncio.sleep(3)
 
+# Fills opened at 06:37 UTC on 11 Dec 2026 from positions the wallets already held.
+BUG_EVENT_IDS = frozenset({
+    "copy_hl_espejo_fill:0xb5ce8de93be2e138fb56ad4ecd88129a0cfb1a14:CASHCAT:1796971033165",
+    "copy_hl_filtrado_fill:CASHCAT:1796971033165",
+    "copy_hl_espejo_fill:0xfbd145a517a057dfaf3b3cd60d92e352d7a640fd:DOGE:1796971036667",
+    "copy_hl_espejo_fill:0xfbd145a517a057dfaf3b3cd60d92e352d7a640fd:PUMP:1796971036667",
+    "copy_hl_espejo_fill:0xfbd145a517a057dfaf3b3cd60d92e352d7a640fd:TRUMP:1796971036667",
+    "copy_hl_espejo_fill:0xfbd145a517a057dfaf3b3cd60d92e352d7a640fd:FARTCOIN:1796971036667",
+    "copy_hl_espejo_fill:0xfbd145a517a057dfaf3b3cd60d92e352d7a640fd:kPEPE:1796971036667",
+})
+VOID_EVENT_ID = "copy_hl_void:inherited-startup-2026-12-11"
+VOID_REASON = "inherited at startup (bug)"
+BUG_LOG_IDS = BUG_EVENT_IDS | {eid.replace("_fill:", "_exit:", 1) for eid in BUG_EVENT_IDS}
+
+def _sign(sz):
+    sz = float(sz or 0)
+    return (sz > 0) - (sz < 0)
+
+def _heartbeat_ts():
+    if not os.path.exists(HEART):
+        return None
+    try:
+        with open(HEART, encoding="utf-8") as f:
+            hb = json.load(f)
+    except Exception:
+        return None
+    ts = hb.get("now") or hb.get("started")
+    return int(ts) if ts else None
+
+def _coins_filled_after(wallet, since_ms):
+    """Meme coins with a fill strictly after the last saved heartbeat. Older fills stay baseline."""
+    fs = hl({"type": "userFillsByTime", "user": wallet, "startTime": int(since_ms), "aggregateByTime": False}, 21)
+    coins = set()
+    seen = set(ST.get("fill_hashes") or [])
+    for f in fs or []:
+        key = f"{f.get('hash')}:{f.get('tid')}"
+        try:
+            ts = int(f.get("time") or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        if key not in seen and f.get("hash"):
+            ST.setdefault("fill_hashes", []).append(key)
+            seen.add(key)
+        if ts:
+            ST.setdefault("fills_cursor", {})[wallet] = max(ST["fills_cursor"].get(wallet, 0), ts + 1)
+        if f.get("coin") in MEMESET and ts > int(since_ms):
+            coins.add(f["coin"])
+    return coins
+
+def _mark_log_voided(path, event_ids):
+    if not path or not os.path.exists(path):
+        return 0
+    lines = []
+    n = 0
+    with open(path, encoding="utf-8") as f:
+        raw = f.read().splitlines()
+    for ln in raw:
+        if not ln.strip():
+            continue
+        try:
+            rec = json.loads(ln)
+        except json.JSONDecodeError:
+            lines.append(ln)
+            continue
+        payload = rec.get("payload") if isinstance(rec, dict) else None
+        eid = payload.get("event_id") if isinstance(payload, dict) else rec.get("event_id") if isinstance(rec, dict) else None
+        if eid in event_ids:
+            if isinstance(payload, dict):
+                payload["voided"] = True
+                payload["void_reason"] = VOID_REASON
+                for k in ("pnl_usd", "pnl_pct", "r", "net"):
+                    if k in payload:
+                        payload[k] = None
+                rec["payload"] = payload
+            rec["voided"] = True
+            rec["void_reason"] = VOID_REASON
+            lines.append(json.dumps(rec, ensure_ascii=False))
+            n += 1
+        else:
+            lines.append(ln)
+    if n:
+        _ensure_parent(path)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(tmp, path)
+    return n
+
+def void_inherited_startup_bug():
+    """Drop the seven startup fills. No exit alert and no P&L."""
+    with LOCK:
+        if VOID_EVENT_ID in ST.get("event_ids", []):
+            return None
+        known = BUG_EVENT_IDS & set(ST.get("event_ids") or [])
+        removed = []
+        for key in list((ST.get("espejo") or {})):
+            pos = ST["espejo"][key]
+            eid = f"copy_hl_espejo_fill:{pos.get('wallet')}:{pos.get('coin')}:{pos.get('signal_t')}"
+            if eid not in BUG_EVENT_IDS:
+                continue
+            ST["espejo"].pop(key, None)
+            removed.append({"book": "copy_hl_espejo", "wallet": pos.get("wallet"), "coin": pos.get("coin"),
+                            "side": "long" if pos.get("side", 0) > 0 else "short", "event_id": eid})
+        pos = (ST.get("filtrado") or {}).get("CASHCAT")
+        fid = f"copy_hl_filtrado_fill:CASHCAT:{pos.get('signal_t')}" if pos else None
+        if pos and fid in BUG_EVENT_IDS:
+            ST["filtrado"].pop("CASHCAT", None)
+            removed.append({"book": "copy_hl_filtrado", "wallet": None, "coin": "CASHCAT",
+                            "side": "long" if pos.get("side", 0) > 0 else "short", "event_id": fid,
+                            "holders": pos.get("holders")})
+        if not known and not removed:
+            return None
+        sigs = {1796971033165, 1796971036667}
+        coins = {"CASHCAT", "DOGE", "PUMP", "TRUMP", "FARTCOIN", "kPEPE"}
+        ST["closed"] = [c for c in (ST.get("closed") or [])
+                        if not (c.get("signal_t") in sigs and c.get("coin") in coins)]
+        _mark_log_voided(OUTBOX, BUG_LOG_IDS)
+        _mark_log_voided(BOOKS_JSONL, BUG_LOG_IDS)
+        ev = {"type": "copy_hl_void", "event_id": VOID_EVENT_ID, "reason": VOID_REASON,
+              "positions": removed or [{"event_id": eid} for eid in sorted(known)]}
+        emit(ev)
+        save_state()
+        return ev
+
+def startup_baseline():
+    """Positions held at startup are inherited. A handoff gap counts only with a fill after the last heartbeat."""
+    hb = _heartbeat_ts()
+    fp, ep = pool()
+    wallets = sorted(set(fp) | set(ep))
+    live = {}
+    for w in wallets:
+        try:
+            live[w] = positions(w)
+        except Exception as e:
+            log("baseline", short(w), e)
+    confirmed = {}
+    for w, new in live.items():
+        saved = (ST.setdefault("snap", {})).get(w, {})
+        changed = set()
+        for coin in set(saved) | set(new):
+            so, sn = _sign(saved.get(coin, 0.0)), _sign(new.get(coin, 0.0))
+            if so != sn:
+                changed.add(coin)
+        hit = set()
+        if changed and hb is not None:
+            try:
+                hit = changed & _coins_filled_after(w, hb)
+            except Exception as e:
+                log("baseline fills", short(w), e)
+                hit = set()
+        base = {c: float(sz) for c, sz in new.items()}
+        if hit:
+            for coin in hit:
+                if coin in saved:
+                    base[coin] = float(saved[coin])
+                else:
+                    base.pop(coin, None)
+            confirmed[w] = new
+        ST.setdefault("snap", {})[w] = base
+        ST.setdefault("seen_wallet", {}).setdefault(w, now_ms())
+    ST["cons"] = {}
+    for coin in MEMES:
+        for side in (1, -1):
+            ST["cons"][f"{coin}|{side}"] = holders(coin, side)
+    save_state()
+    for w, new in confirmed.items():
+        apply_snapshot(w, new, now_ms(), "gap")
+
 def main():
     os.makedirs(D, exist_ok=True)
     maybe_gap()
@@ -466,14 +634,8 @@ def main():
         "configurado (webhook configured)" if _webhook_on() else "no configurado (solo outbox + paper_books.jsonl)")
     threading.Thread(target=_shutdown_after, args=(_max_seconds(),), daemon=True).start()
     m = hl({"type": "allMids"}, 2); MIDS.update({k: float(v) for k, v in m.items() if k in MEMESET})
-    fp, ep = pool()
-    for w in sorted(set(fp) | set(ep)):  # snapshot inicial (posiciones previas = heredadas, no se copian)
-        try: apply_snapshot(w, positions(w), now_ms(), "init")
-        except Exception as e: log("init", short(w), e)
-    ST.setdefault("cons", {})
-    for coin in MEMES:
-        for side in (1, -1): ST["cons"][f"{coin}|{side}"] = holders(coin, side)
-    save_state()
+    void_inherited_startup_bug()
+    startup_baseline()
     for fn in (worker, reconcile_loop, fills_check_loop, heartbeat_loop, weekly_refresh_loop):
         threading.Thread(target=fn, daemon=True).start()
     asyncio.run(ws_main())
