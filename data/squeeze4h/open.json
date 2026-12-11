@@ -1,0 +1,12 @@
+{
+ "equity_usdc": 10000.0,
+ "fee_per_side": 0.0007,
+ "last_processed_open_ms": 1796947200000,
+ "last_run": "2026-12-11T05:44:44Z",
+ "pending_entries": [],
+ "pending_exits": [],
+ "positions": [],
+ "risk_pct": 0.0025,
+ "strategy": "squeeze4h",
+ "version": 1
+}
