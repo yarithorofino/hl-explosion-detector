@@ -103,6 +103,107 @@ class CopyHlTests(unittest.TestCase):
         self.assertEqual(L.conf(3, [fin]), 8)
         self.assertEqual(L.conf(4, [fin]), 9)
 
+    def test_cold_start_with_open_positions_emits_no_fills(self):
+        held_seen = L.CFG["espejo_wallets"][0]
+        held_new = L.CFG["espejo_wallets"][1]
+        L.ST["seen_wallet"] = {held_seen: 1}
+        L.ST["snap"] = {held_seen: {}}
+        L.ST["espejo"] = {}
+        L.ST["filtrado"] = {}
+        L.ST["cons"] = {}
+        L.MIDS["DOGE"] = 1.0
+        L.MIDS["WIF"] = 2.0
+
+        def fake_positions(addr):
+            if addr == held_seen:
+                return {"DOGE": -5.0, "WIF": 3.0}
+            if addr == held_new:
+                return {"DOGE": -2.0}
+            return {}
+
+        with mock.patch.object(L, "positions", side_effect=fake_positions):
+            L.startup_baseline()
+        lines = Path(L.OUTBOX).read_text(encoding="utf-8").splitlines() if Path(L.OUTBOX).exists() else []
+        types = [json.loads(ln)["payload"]["type"] for ln in lines if ln.strip()]
+        self.assertEqual([t for t in types if t.endswith("_fill")], [])
+        self.assertEqual(L.ST["espejo"], {})
+        self.assertEqual(L.ST["filtrado"], {})
+        self.assertEqual(L.ST["snap"][held_seen]["DOGE"], -5.0)
+        self.assertEqual(L.ST["snap"][held_new]["DOGE"], -2.0)
+        self.assertIn(held_new, L.ST["seen_wallet"])
+        self.assertGreaterEqual(len(L.ST["cons"]["DOGE|-1"]), 2)
+
+    def test_gap_fill_after_heartbeat_is_a_trade(self):
+        w = L.CFG["espejo_wallets"][0]
+        hb = L.now_ms() - 5 * 60 * 1000
+        Path(L.HEART).write_text(json.dumps({"now": hb}), encoding="utf-8")
+        L.ST["seen_wallet"] = {w: 1}
+        L.ST["snap"] = {w: {}}
+        L.ST["espejo"] = {}
+        L.ST["fill_hashes"] = []
+        L.ST["fills_cursor"] = {}
+        L.MIDS["DOGE"] = 1.0
+
+        def fake_positions(addr):
+            return {"DOGE": 4.0} if addr == w else {}
+
+        def fake_hl(body, weight=2, tries=5):
+            self.assertEqual(body.get("type"), "userFillsByTime")
+            return [{"hash": "abc", "tid": 7, "coin": "DOGE", "time": hb + 1000}]
+
+        with mock.patch.object(L, "positions", side_effect=fake_positions), mock.patch.object(L, "hl", side_effect=fake_hl):
+            L.startup_baseline()
+        self.assertIn(f"{w}|DOGE", L.ST["espejo"])
+        self.assertEqual(L.ST["espejo"][f"{w}|DOGE"]["side"], 1)
+
+    def test_fill_before_heartbeat_stays_baseline(self):
+        w = L.CFG["espejo_wallets"][0]
+        hb = L.now_ms() - 5 * 60 * 1000
+        Path(L.HEART).write_text(json.dumps({"now": hb}), encoding="utf-8")
+        L.ST["seen_wallet"] = {w: 1}
+        L.ST["snap"] = {w: {}}
+        L.ST["espejo"] = {}
+        L.MIDS["DOGE"] = 1.0
+
+        def fake_positions(addr):
+            return {"DOGE": 4.0} if addr == w else {}
+
+        def fake_hl(body, weight=2, tries=5):
+            return [{"hash": "old", "tid": 1, "coin": "DOGE", "time": hb - 1000}]
+
+        with mock.patch.object(L, "positions", side_effect=fake_positions), mock.patch.object(L, "hl", side_effect=fake_hl):
+            L.startup_baseline()
+        self.assertEqual(L.ST["espejo"], {})
+        self.assertEqual(L.ST["snap"][w]["DOGE"], 4.0)
+
+    def test_void_startup_bug_sends_no_exit(self):
+        w = "0xb5ce8de93be2e138fb56ad4ecd88129a0cfb1a14"
+        sig = 1796971033165
+        L.ST["event_ids"] = [f"copy_hl_espejo_fill:{w}:CASHCAT:{sig}", "copy_hl_filtrado_fill:CASHCAT:{sig}"]
+        L.ST["espejo"] = {f"{w}|CASHCAT": {"wallet": w, "coin": "CASHCAT", "side": -1, "signal_t": sig, "entry": 1, "entry_t": sig}}
+        L.ST["filtrado"] = {"CASHCAT": {"coin": "CASHCAT", "side": -1, "signal_t": sig, "entry": 1}}
+        L.ST["closed"] = [{"book": "espejo", "coin": "CASHCAT", "signal_t": sig, "net": 12.5}]
+        rec = {"received_at": "t", "source": "copy_hl_live", "payload": {
+            "type": "copy_hl_espejo_fill", "event_id": f"copy_hl_espejo_fill:{w}:CASHCAT:{sig}",
+            "coin": "CASHCAT", "pnl_usd": 3}}
+        Path(L.OUTBOX).write_text(json.dumps(rec) + "\n", encoding="utf-8")
+        ev = L.void_inherited_startup_bug()
+        self.assertEqual(ev["type"], "copy_hl_void")
+        self.assertEqual(ev["reason"], "inherited at startup (bug)")
+        self.assertEqual(L.ST["espejo"], {})
+        self.assertNotIn("CASHCAT", L.ST["filtrado"])
+        self.assertEqual(L.ST["closed"], [])
+        rows = [json.loads(ln) for ln in Path(L.OUTBOX).read_text(encoding="utf-8").splitlines()]
+        kinds = [r["payload"]["type"] for r in rows]
+        self.assertNotIn("copy_hl_espejo_exit", kinds)
+        self.assertNotIn("copy_hl_filtrado_exit", kinds)
+        self.assertEqual(kinds.count("copy_hl_void"), 1)
+        marked = [r for r in rows if r["payload"].get("event_id", "").startswith("copy_hl_espejo_fill")]
+        self.assertTrue(marked[0]["voided"])
+        self.assertEqual(marked[0]["void_reason"], "inherited at startup (bug)")
+        self.assertIsNone(marked[0]["payload"]["pnl_usd"])
+        self.assertIsNone(L.void_inherited_startup_bug())
+
     def test_webhook_without_token_is_outbox_only(self):
         self.assertFalse(L._webhook_on())
         self.assertEqual(L.post({"type": "copy_hl_engine_gap", "event_id": "x"}), "outbox_only")
