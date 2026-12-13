@@ -29,7 +29,7 @@ if [[ -z "${REMOTE//[[:space:]]/}" ]]; then
   exit 0
 fi
 
-git fetch --no-tags --depth=1 origin "refs/heads/detector-state:refs/remotes/origin/detector-state"
+git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/origin/detector-state"
 
 python3 - <<'PY'
 import json, pathlib, subprocess, sys
