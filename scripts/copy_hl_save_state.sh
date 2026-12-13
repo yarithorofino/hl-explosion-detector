@@ -47,7 +47,7 @@ export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
 export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 
 fetch_tip() {
-  git fetch --no-tags --depth=1 origin "refs/heads/detector-state:refs/remotes/origin/detector-state" >&2
+  git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/origin/detector-state" >&2
   git rev-parse refs/remotes/origin/detector-state
 }
 

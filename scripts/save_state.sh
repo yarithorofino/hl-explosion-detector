@@ -160,10 +160,14 @@ strip_copy_hl() {
 }
 
 carry_copy_hl() {
-  if ! git fetch --no-tags --depth=1 origin "refs/heads/detector-state:refs/remotes/origin/detector-state"; then
+  # '+' acepta un tip que no desciende del anterior. copy_hl y este
+  # script reescriben detector-state; sin '+', el fetch superficial
+  # se rechaza (non-fast-forward) y no se llega a guardar.
+  if ! git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/origin/detector-state"; then
     echo "No se pudo leer el árbol de detector-state para conservar copy_hl." >&2
     return 1
   fi
+  FETCHED_TIP=$(git rev-parse refs/remotes/origin/detector-state)
   local rel tmp
   while IFS= read -r rel; do
     case "$rel" in
@@ -376,7 +380,16 @@ No hay secretos aquí. La URL del webhook no se guarda en el repositorio.
 EOF
 add_blob "LEEME.txt" "$LEEME"
 
-if ! carry_copy_hl; then
+carried=0
+for carry_try in 1 2 3 4; do
+  if carry_copy_hl; then
+    carried=1
+    break
+  fi
+  echo "Reintento de lectura de detector-state (${carry_try})." >&2
+  sleep $((carry_try * 2))
+done
+if [[ "$carried" -ne 1 ]]; then
   echo "No se guarda: hace falta el tip actual para no borrar copy_hl." >&2
   exit 1
 fi
@@ -424,15 +437,9 @@ remote_sha() {
   git ls-remote --heads origin detector-state | awk '$2=="refs/heads/detector-state" {print $1; exit}'
 }
 
-set +e
-REMOTE_LINE=$(git ls-remote --heads origin detector-state)
-ls_rc=$?
-set -e
-if [[ $ls_rc -ne 0 ]]; then
-  echo "No se pudo leer la rama remota detector-state. No se guarda." >&2
-  exit 1
-fi
-EXPECTED=$(printf '%s\n' "$REMOTE_LINE" | awk '$2=="refs/heads/detector-state" {print $1; exit}')
+# El lease es el tip cuyo copy_hl/ acabamos de mezclar. Un ls-remote
+# posterior podría ser más nuevo y el force-with-lease pisaría ese copy_hl.
+EXPECTED=$FETCHED_TIP
 if [[ -n "$EXPECTED" && ! "$EXPECTED" =~ ^[0-9a-f]{40}$ ]]; then
   echo "SHA remoto inesperado; no se guarda." >&2
   exit 1
@@ -479,10 +486,14 @@ for i in 1 2 3 4 5 6; do
     strip_copy_hl
     if ! carry_copy_hl; then
       echo "No se pudo conservar copy_hl tras el avance del remoto." >&2
-      exit 1
+      if [[ "$i" -eq 6 ]]; then
+        exit 1
+      fi
+      sleep $((i * 2))
+      continue
     fi
     seal_commit
-    EXPECTED=$now
+    EXPECTED=$FETCHED_TIP
     continue
   fi
   if [[ "$i" -eq 6 ]]; then
@@ -501,8 +512,7 @@ set +e
 after=$(remote_sha)
 set -e
 if [[ -n "$after" && "$after" != "$COMMIT" ]]; then
-  echo "El guardado no quedó confirmado en el remoto." >&2
-  exit 1
+  echo "El remoto avanzó tras el guardado (${after}). El push ya se aceptó."
 fi
 
 unset GIT_INDEX_FILE || true
