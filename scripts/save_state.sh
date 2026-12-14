@@ -154,7 +154,7 @@ strip_copy_hl() {
   local f
   while IFS= read -r f; do
     case "$f" in
-      copy_hl/*) git update-index --force-remove "$f" ;;
+      copy_hl/*|seg_live/*) git update-index --force-remove "$f" ;;
     esac
   done < <(git ls-files)
 }
@@ -173,6 +173,7 @@ carry_copy_hl() {
     case "$rel" in
       copy_hl/state.json|copy_hl/dropped.json|copy_hl/pool_changes.csv|copy_hl/heartbeat.json|copy_hl/config.json|copy_hl/paper_books.jsonl|copy_hl/events.jsonl) ;;
       copy_hl/events/*.jsonl|copy_hl/outbox/*.jsonl) ;;
+      seg_live/state.json|seg_live/fills.jsonl|seg_live/events.jsonl) ;;
       *) continue ;;
     esac
     tmp=$(mktemp)
@@ -375,6 +376,8 @@ No edites estos ficheros: el siguiente ciclo los sustituye.
   Muestra de la cinta pública: duración, trades vistos y cuántos venían marcados.
 - copy_hl/
   Estado del paper copy_hl (state.json, libros, heartbeat, outbox). Lo conserva este guardado; no lo borra.
+- seg_live/
+  Estado del piloto seg_v1 (posiciones, R realizado, fills). Lo conserva este guardado; no lo borra.
 
 No hay secretos aquí. La URL del webhook no se guarda en el repositorio.
 EOF
@@ -414,6 +417,7 @@ while IFS= read -r f; do
     data/listings_log.csv|data/listings_snapshot.json) ;;
     copy_hl/state.json|copy_hl/dropped.json|copy_hl/pool_changes.csv|copy_hl/heartbeat.json|copy_hl/config.json|copy_hl/paper_books.jsonl|copy_hl/events.jsonl) ;;
     copy_hl/events/*.jsonl|copy_hl/outbox/*.jsonl) ;;
+    seg_live/state.json|seg_live/fills.jsonl|seg_live/events.jsonl) ;;
     *)
       echo "Ruta inesperada en el estado: $f" >&2
       exit 1

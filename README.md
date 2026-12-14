@@ -2,6 +2,8 @@ Detector apagado el 13 nov 2026 por decisión del propietario; el repo se conser
 
 El paper (trend4h, squeeze4h, trapped_shorts1h y c1_maker) es otro programa en el mismo repo. No compra ni vende. El horario está en `.github/workflows/trend4h.yml`.
 
+El piloto seg_v1 sí puede mandar órdenes, pero nace en ensayo. El horario está en `.github/workflows/seg_live.yml`. Cómo encenderlo está más abajo, en **Piloto en vivo seg_v1**.
+
 # Detector de explosiones (Hyperliquid)
 
 Este programa mira los perpetuos de Hyperliquid (el mercado principal y los de HIP-3, nunca el spot) y avisa cuando tres cosas técnicas se cumplen a la vez en una hora. No compra ni vende. Solo avisa.
@@ -310,3 +312,129 @@ En la rama **`detector-state`**, junto a la memoria del detector:
 - `data/liq_tape_log/AAAA-MM-DD.csv` — muestra de la cinta
 
 El mismo permiso de escritura de Actions vale para los dos workflows. No se pisan entre sí si no corren a la vez: cada uno restaura la rama y la vuelve a guardar entera.
+
+# Piloto en vivo seg_v1
+
+Ocho estrategias del libro de papel seg_v1, con 300 USDC y 1,5% de riesgo por operación (4,5 USDC por R). El horario es el minuto 3 de cada hora (`.github/workflows/seg_live.yml`), justo después del cierre de la vela de 1h. Las de 4h solo abren en la hora en que esa vela acaba de cerrar. La señal es la del paper: se confirma al cierre y la entrada de referencia es la apertura de la vela siguiente. El stop, el objetivo y el plazo salen del mismo ATR(14) y del mismo preset (X1, X2 o X3).
+
+Por defecto es **ensayo**: arma el JSON, lo escribe en el registro y no hace POST. Las primeras 24–48 h deben quedarse así.
+
+No guarda claves del exchange ni la URL del webhook. El estado (posiciones, R, ids ya enviados, fills estimados) vive en `seg_live/` de la rama `detector-state`. Ese guardado no borra `copy_hl/` ni el paper, y el guardado del paper tampoco borra `seg_live/`.
+
+Quedan fuera: MEM_RV5_SHORT, MAJ_ICHI_LONG, MID_RV5_LONG, MAJ_KMR_SHORT, MAJ_ST_SHORT, MEM_ICHI_SHORT y MID_MACD_SHORT. No hay filtro de régimen de BTC. Como mucho 6 posiciones, y una sola por moneda. Si el R realizado desde el último rearme llega a **−10R (−45 USDC)**, no se abren más entradas; las que ya están abiertas siguen hasta su salida. Para reanudar hay que cambiar la variable `SEG_KILL_RESET` por un texto nuevo: el contador de −10R vuelve a empezar desde el R ya hecho, no se borra el histórico.
+
+## Qué crear en GitHub
+
+En **Settings → Secrets and variables → Actions**. Sin comillas. No los pongas en el código ni en una issue: el repositorio es público.
+
+Secretos:
+
+| Nombre | Qué es |
+| --- | --- |
+| `WT_WEBHOOK_URL` | La URL entera del webhook que enseña el cabinet, la que empieza por `https://`. |
+| `WT_ACTION_CODES` | JSON con el código de cada acción. Abajo está la forma. |
+| `SEG_NOTIFY_URL` | Opcional. Si existe, al final se manda un resumen corto. Si no existe, no pasa nada. |
+
+Variables:
+
+| Nombre | Valor |
+| --- | --- |
+| `SEG_DRY_RUN` | `true` para ensayar. `false` para enviar de verdad. Si no existe, es ensayo. |
+| `SEG_PAUSED` | `true` para no abrir entradas. Las salidas se siguen gestionando. |
+| `SEG_KILL_RESET` | Vacía al empezar. Para rearmar el kill switch, pon un texto distinto del anterior. |
+
+En **Settings → Actions → General → Workflow permissions**, elige **Read and write permissions**. Sin eso, el paso que guarda `detector-state` falla con 403.
+
+El cron solo corre cuando este fichero está en `main`.
+
+`WT_ACTION_CODES` es un objeto. Cada moneda tiene `enter_long`, `enter_short`, `exit_long` y `exit_short` con el código que copia el cabinet. Un código `*` vale para todas si el bot tiene par dinámico. Ejemplo con códigos falsos:
+
+```json
+{
+  "BTC": {
+    "enter_long": "ENTER-LONG_HYPERLIQUID_BTC_SEG_1H_ejemplo",
+    "enter_short": "ENTER-SHORT_HYPERLIQUID_BTC_SEG_1H_ejemplo",
+    "exit_long": "EXIT-LONG_HYPERLIQUID_BTC_SEG_1H_ejemplo",
+    "exit_short": "EXIT-SHORT_HYPERLIQUID_BTC_SEG_1H_ejemplo"
+  }
+}
+```
+
+## Cómo crear el bot en WunderTrading
+
+1. Abre un wallet nuevo de perpetuos en Hyperliquid, solo para este piloto. Conéctalo como perfil de API en WunderTrading. La clave se queda en WunderTrading: no la copies a GitHub.
+2. Crea un Signal Bot.
+   - **Fuente de la señal** (`signalSource`): `trading_view` u `other`. Las dos aceptan el JSON y no piden una IP fija. No uses `custom`: GitHub Actions cambia de IP en cada ejecución y `custom` exige una IP aprobada. La fuente del bot tiene que ser la misma que la de la URL (`/bot/trading_view` o `/bot/other`).
+   - **Formato de alerta** (`alertSettingsType`): `advanced_json`. El tamaño, el stop y el objetivo van en cada aviso, no en el bot.
+   - Exchange: Hyperliquid perpetuos, el perfil del wallet nuevo.
+   - Pares: las 31 monedas del libro (BTC, ETH, SOL, BNB, XRP, ADA, DOGE, kPEPE, kBONK, WIF, kSHIB, kFLOKI, POPCAT, BOME, FARTCOIN, PNUT, MEME, AVAX, DOT, LINK, NEAR, OP, ARB, AAVE, UNI, INJ, SUI, TIA, ENA, LDO, ATOM). El código de par del cabinet tiene que ser el de esa lista. Si el cabinet usa otro código (por ejemplo `BTCUSDT`), pon el mapa en `pair_codes` de `seg_live/config.json` y `include_pair` en true. Con un código por moneda no hace falta.
+   - Apalancamiento **5** y `leverageBy` = **value**. Si lo dejas en `cost`, WunderTrading multiplica el tamaño por el apalancamiento y la posición queda cinco veces demasiado grande. En el wallet de Hyperliquid, el apalancamiento tiene que alcanzar ese 5 donde el mercado lo permita. POPCAT, BOME, MEME y PNUT llegan a 3; el motor recorta el nocional a ese tope. WIF, kFLOKI, OP, INJ, TIA, LDO y ATOM llegan a 5.
+   - `multipleEntries`: false. `swingTrade`: false. `dynamicPair`: false si usas un código por moneda. `maxOpenPositions`: 6.
+   - El timeframe del bot (1H) solo entra en el nombre del código. No decide la señal: eso lo hace este programa.
+3. En Alertas, copia la URL al secreto `WT_WEBHOOK_URL` y los códigos al secreto `WT_ACTION_CODES`.
+
+## Cómo pasar de ensayo a vivo, y cómo parar
+
+- Ensayo: `SEG_DRY_RUN` en `true`, o sin crear la variable. El registro dice `DRY_RUN` y el código de acción sale como `***`.
+- Vivo: pon la variable `SEG_DRY_RUN` en `false`. Hace falta también `WT_WEBHOOK_URL`. Si falta la URL, se queda en ensayo. Las posiciones que solo existieron en el ensayo se archivan y no se les manda un cierre.
+- Pausa: `SEG_PAUSED` en `true`. No abre entradas. Las salidas por tiempo sí se mandan, y el stop y el objetivo siguen en el bot.
+- Kill switch: al llegar a −10R el registro lo dice en mayúsculas y el estado queda con `kill_latched`. Para seguir, cambia `SEG_KILL_RESET`.
+
+No relances a mano la misma hora si el POST ya salió y falló el guardado del estado: un segundo POST podría repetir la orden. Si el guardado terminó bien, repetir la pasada no reenvía.
+
+## Maker o mercado, por estrategia
+
+La entrada no es la misma para las ocho. Se miró, en las velas públicas de Hyperliquid, si un límite post-only al cierre de la señal se llena dentro de la persecución (0,25%, 3 intentos de 40 s) y qué R habrían tenido las que no llenan si se hubieran tomado a mercado. La comisión es la del nivel base de Hyperliquid: maker 0,015%, taker 0,045%. El R neto resta eso, y el deslizamiento del paper solo en las patas que cruzan el libro. 1R son 4,5 USDC. El objetivo, si es un límite, paga maker; el stop, el trailing y el plazo pagan taker.
+
+La API solo guarda unas 5000 velas de cada intervalo: 1 minuto unos 3,5 días, 5 minutos unos 18 días (desde el 27 nov 2026) y 15 minutos unos 52 días. Dos minutos caben en la vela de 1m, pero en esos 3,5 días casi no cierra ninguna operación de 4h. La decisión usa la primera vela de 5 minutos, que es un poco más ancha que los 120 s y por eso infla el fill. Si esa vela sale con fill del 100%, no se ve la selección adversa y se juzga la vela de 5 minutos siguiente: la orden real no sale en el segundo cero. Hace falta ganarle al mercado por al menos 0,03R. Si la ventaja es solo la comisión, se queda en mercado.
+
+| Estrategia | Ventana | n | Fill | R de las que no llenan, a mercado | EV mercado | EV cancelar | EV fallback | Default |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| MID_KMR_SHORT | 5m siguiente | 13 | 100% | — | +0,366 | +0,369 | +0,369 | mercado |
+| MID_ICHI_SHORT | 5m siguiente | 31 | 81% | −0,36 | +0,153 | +0,238 | +0,160 | post-only, y si no llena se cancela |
+| MAJ_RV2_SHORT | 5m siguiente | 12 | 75% | +1,35 | +1,324 | +0,994 | +1,241 | mercado |
+| MAJ_ICHI1H_SHORT | 5m siguiente | 12 | 92% | +1,98 | +0,015 | −0,127 | +0,038 | mercado |
+| MEM_KMR_SHORT | 5m al cierre | 16 | 94% | −1,12 | −0,247 | −0,136 | −0,206 | post-only, y si no llena se cancela |
+| MEM_RSI_LONG | 5m siguiente | 10 | 30% | +0,98 | +0,581 | −0,104 | +0,585 | mercado |
+| MEM_RSI_SHORT | 15m siguiente | 13 | 85% | +1,66 | +0,495 | +0,251 | +0,472 | mercado |
+| MID_FUND_SHORT | 15m | 6 | 100% | — | +0,304 | +0,321 | +0,321 | mercado |
+
+En MAJ_RV2, MAJ_ICHI1H, MEM_RSI_LONG y MEM_RSI_SHORT, las que no llegan a llenar son precisamente las buenas (en MAJ_ICHI1H, +1,98R si se hubieran tomado a mercado). Cancelar el límite se las deja fuera. En MID_ICHI y MEM_KMR pasa al revés: las que no llenan habrían perdido, y cancelar mejora el R. MEM_RSI_LONG queda en mercado porque el fallback empata con el mercado y las que escapan valen +0,98R. MID_FUND y MEM_RSI_SHORT tienen poca muestra en 5m; no se les cambia el default por una diferencia de comisión.
+
+Cada entrada maker anota después, con velas de 1 minuto, si estima fill o miss (`seg_live/fills.jsonl`, `estimado: true`). Con eso se puede repetir la cuenta cuando haya más días. El script es `python3 -m seg_live.maker_study` si la caché de velas está en `SEG_CACHE`.
+
+Los números de cada estrategia están en `execution` de `seg_live/config.json`. Cambiar ahí `order_type` y `after_max_attempts` cambia la orden de la siguiente pasada.
+
+## Qué manda el JSON, y qué Hyperliquid no hace
+
+X1 y X2 cierran el 100% en un solo objetivo. El preset del paper no parte el tamaño entre TP1 y TP2, así que el aviso lleva un solo `takeProfits` con `portfolio` 1. X3 no lleva objetivo fijo: lleva el stop inicial (2,5 ATR) y un trailing que se activa a 0,5 ATR y sigue a 3 ATR, que es la geometría del paper.
+
+Un bot de varios pares no acepta el precio absoluto del stop. Se manda `stopLoss.priceDeviation`, la fracción `|entrada − stop| / entrada` de la entrada prevista. Si el fill real no es esa entrada, el nivel absoluto se desplaza con el fill. El mínimo del webhook es 0,1%.
+
+El stop sale como mercado (`stopLossOrderType: market`) y el aviso pide `placeConditionalOrdersOnExchange: true`. La documentación de WunderTrading solo coloca esas órdenes condicionales en el exchange en BYBIT-SWAP y BINANCE-FUTURES. En Hyperliquid lo más cercano es el monitor de WunderTrading: vigila el precio y, al tocarlo, manda un mercado. No es un stop nativo en el libro de Hyperliquid.
+
+El objetivo va como `best_bid_ask_limit`, que es el único límite que el esquema admite para una salida. La guía de alertas dice que el post-only no se aplica a las salidas, así que no se promete un maker en el TP. El cierre por tiempo es un mercado con `reduceOnly: true`. La entrada no lleva `reduceOnly`, porque si no, no abre.
+
+El tamaño va en `amountPerTrade` con `amountPerTradeType: base` (monedas del perp, redondeadas hacia abajo a los decimales de Hyperliquid). Si el cabinet rechaza `base` en un bot de varios pares, cambia `amount_type` en `seg_live/config.json` a `contracts`: en estos perpetuos el contrato es la moneda. El nocional de cada posición no pasa de 5 veces los 300 USDC. Si tras el tope y el redondeo el tamaño es cero o el nocional no llega a 10 USDC, se salta y queda en el registro.
+
+El libro de R sigue la vela cerrada del marco (1h o 4h), como el paper. El monitor puede ejecutar el stop dentro de la vela, antes de que este programa lo anote.
+
+Una entrada de mercado (MAJ_RV2_SHORT, precios de ejemplo, código ya tapado):
+
+```json
+{"code":"***","orderType":"market","amountPerTradeType":"base","amountPerTrade":1.25,"leverage":5,"stopLoss":{"priceDeviation":0.04},"stopLossOrderType":"market","placeConditionalOrdersOnExchange":true,"reduceOnly":false,"takeProfits":[{"priceDeviation":0.08,"portfolio":1}],"takeProfitOrderType":"best_bid_ask_limit"}
+```
+
+Una entrada post-only (MID_ICHI_SHORT o MEM_KMR_SHORT) añade la persecución:
+
+```json
+{"code":"***","orderType":"best_bid_ask_limit","orderTypeSettings":{"postOnly":true,"maxAttempts":3,"afterMaxAttemptsReached":"cancel","maxChaseDistance":0.0025},"amountPerTradeType":"base","amountPerTrade":1.25,"leverage":5,"stopLoss":{"priceDeviation":0.04},"stopLossOrderType":"market","placeConditionalOrdersOnExchange":true,"reduceOnly":false,"takeProfits":[{"priceDeviation":0.08,"portfolio":1}],"takeProfitOrderType":"best_bid_ask_limit"}
+```
+
+Una salida por tiempo:
+
+```json
+{"code":"***","orderType":"market","reduceOnly":true,"amountPerTradeType":"base","amountPerTrade":1.25}
+```
+
+El stop y el objetivo no generan otro cierre: si la vela los toca, el programa anota el R y no manda una segunda orden. X3, al no tener objetivo fijo, no lleva `takeProfits`; lleva `trailingStop` con `activation` y `execute`.
