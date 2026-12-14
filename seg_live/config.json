@@ -1,0 +1,86 @@
+{
+  "capital_usd": 300,
+  "risk_pct": 0.015,
+  "max_positions": 6,
+  "max_leverage": 5,
+  "kill_r": -10,
+  "min_notional_usd": 10,
+  "amount_type": "base",
+  "include_pair": false,
+  "pair_codes": {},
+  "excluded": [
+    "MEM_RV5_SHORT",
+    "MAJ_ICHI_LONG",
+    "MID_RV5_LONG",
+    "MAJ_KMR_SHORT",
+    "MAJ_ST_SHORT",
+    "MEM_ICHI_SHORT",
+    "MID_MACD_SHORT"
+  ],
+  "execution": {
+    "MID_KMR_SHORT": {
+      "order_type": "market",
+      "post_only": true,
+      "max_attempts": 3,
+      "max_chase_distance": 0.0025,
+      "after_max_attempts": "cancel",
+      "motivo": "mercado (5m, vela siguiente). n=13 fill 100% EV mercado +0.366R, cancelar +0.369R. La ventaja es solo la comisión."
+    },
+    "MID_ICHI_SHORT": {
+      "order_type": "best_bid_ask_limit",
+      "post_only": true,
+      "max_attempts": 3,
+      "max_chase_distance": 0.0025,
+      "after_max_attempts": "cancel",
+      "motivo": "post-only y si no llena, se cancela (5m, vela siguiente). n=31 fill 81%. Las que no llenan habrían dado -0.36R a mercado. EV mercado +0.153R, cancelar +0.238R."
+    },
+    "MAJ_RV2_SHORT": {
+      "order_type": "market",
+      "post_only": true,
+      "max_attempts": 3,
+      "max_chase_distance": 0.0025,
+      "after_max_attempts": "cancel",
+      "motivo": "mercado (5m, vela siguiente). n=12 fill 75%. Las que no llenan habrían dado +1.35R a mercado. EV mercado +1.324R, cancelar +0.994R."
+    },
+    "MAJ_ICHI1H_SHORT": {
+      "order_type": "market",
+      "post_only": true,
+      "max_attempts": 3,
+      "max_chase_distance": 0.0025,
+      "after_max_attempts": "cancel",
+      "motivo": "mercado (5m, vela siguiente). n=12 fill 92%. Las que no llenan habrían dado +1.98R a mercado. EV mercado +0.015R, cancelar -0.127R."
+    },
+    "MEM_KMR_SHORT": {
+      "order_type": "best_bid_ask_limit",
+      "post_only": true,
+      "max_attempts": 3,
+      "max_chase_distance": 0.0025,
+      "after_max_attempts": "cancel",
+      "motivo": "post-only y si no llena, se cancela (5m). n=16 fill 94%. Las que no llenan habrían dado -1.12R a mercado. EV mercado -0.247R, cancelar -0.136R."
+    },
+    "MEM_RSI_LONG": {
+      "order_type": "market",
+      "post_only": true,
+      "max_attempts": 3,
+      "max_chase_distance": 0.0025,
+      "after_max_attempts": "cancel",
+      "motivo": "mercado (5m, vela siguiente). n=10 fill 30%. Las que no llenan habrían dado +0.98R a mercado. EV mercado +0.581R, fallback +0.585R (empate, se queda en mercado)."
+    },
+    "MEM_RSI_SHORT": {
+      "order_type": "market",
+      "post_only": true,
+      "max_attempts": 3,
+      "max_chase_distance": 0.0025,
+      "after_max_attempts": "cancel",
+      "motivo": "mercado (15m, vela siguiente). n=13 fill 85%. Las que no llenan habrían dado +1.66R a mercado. EV mercado +0.495R, cancelar +0.251R. Muestra corta en 5m."
+    },
+    "MID_FUND_SHORT": {
+      "order_type": "market",
+      "post_only": true,
+      "max_attempts": 3,
+      "max_chase_distance": 0.0025,
+      "after_max_attempts": "cancel",
+      "motivo": "mercado (15m). n=6 fill 100% EV mercado +0.304R, cancelar +0.321R. Muestra corta y la ventaja es solo la comisión."
+    }
+  }
+}

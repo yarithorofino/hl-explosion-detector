@@ -1,0 +1,273 @@
+"""Pasada horaria del piloto. Lee velas públicas, actualiza el estado y, si no es ensayo, hace POST.
+
+SEG_DRY_RUN solo manda de verdad cuando vale exactamente false, 0, no u off.
+La URL y los códigos salen de secretos y no se imprimen.
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pandas as pd
+
+from seg_live import hl
+from seg_live.book import frame
+from seg_live.engine import empty_state, parse_now, run_once
+from seg_live.spec import PILOT, SEGMENTS, START, WARMUP_HOURS
+
+ROOT = Path(__file__).resolve().parent.parent
+BASE = Path(os.environ.get("SEG_LIVE_BASE") or (ROOT / "seg_live_state"))
+CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
+SZ_PATH = Path(__file__).resolve().parent / "sz_decimals.json"
+
+
+def _truthy(name, default):
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "si", "sí", "on")
+
+
+def dry_run_enabled():
+    """Ensayo salvo que la variable pida explícitamente el envío real."""
+    raw = os.environ.get("SEG_DRY_RUN")
+    if raw is None or not str(raw).strip():
+        return True
+    return str(raw).strip().lower() not in ("false", "0", "no", "off")
+
+
+def load_codes():
+    raw = os.environ.get("WT_ACTION_CODES") or ""
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        print("WT_ACTION_CODES no es JSON; no se envía nada en vivo.")
+        return {}
+    if not isinstance(data, dict):
+        print("WT_ACTION_CODES no es un objeto; no se envía nada en vivo.")
+        return {}
+    return data
+
+
+def load_state():
+    path = BASE / "state.json"
+    if not path.exists():
+        return empty_state()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise RuntimeError("state.json no es un objeto")
+    return data
+
+
+def _secret_parts():
+    parts = []
+    for name in ("WT_WEBHOOK_URL", "WT_ACTION_CODES", "SEG_NOTIFY_URL", "SEG_KILL_RESET"):
+        raw = os.environ.get(name) or ""
+        if len(raw) >= 8:
+            parts.append(raw)
+        if name == "WT_ACTION_CODES" and raw.strip():
+            try:
+                blob = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            stack = [blob]
+            while stack:
+                cur = stack.pop()
+                if isinstance(cur, dict):
+                    stack.extend(cur.values())
+                elif isinstance(cur, list):
+                    stack.extend(cur)
+                elif isinstance(cur, str) and len(cur) >= 8:
+                    parts.append(cur)
+    return parts
+
+
+def assert_clean(text, label):
+    for part in _secret_parts():
+        if part and part in text:
+            raise RuntimeError(f"{label} contiene un secreto; no se guarda")
+
+
+def save_outputs(state, fills, logs):
+    BASE.mkdir(parents=True, exist_ok=True)
+    state_path = BASE / "state.json"
+    text = json.dumps(state, ensure_ascii=False, indent=1) + "\n"
+    assert_clean(text, "el estado")
+    state_path.write_text(text, encoding="utf-8")
+    if fills:
+        fill_path = BASE / "fills.jsonl"
+        prev = fill_path.read_text(encoding="utf-8") if fill_path.exists() else ""
+        extra = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in fills)
+        merged = (prev + extra).splitlines()
+        body = "\n".join(merged[-5000:]) + "\n"
+        assert_clean(body, "el registro de fills")
+        fill_path.write_text(body, encoding="utf-8")
+    event_path = BASE / "events.jsonl"
+    prev = event_path.read_text(encoding="utf-8") if event_path.exists() else ""
+    now = parse_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    extra = "".join(
+        json.dumps({"at": now, "msg": line}, ensure_ascii=False) + "\n" for line in logs
+    )
+    merged = (prev + extra).splitlines()
+    body = "\n".join(merged[-2000:]) + "\n"
+    assert_clean(body, "el registro")
+    event_path.write_text(body, encoding="utf-8")
+
+
+def post_webhook(body):
+    url = (os.environ.get("WT_WEBHOOK_URL") or "").strip()
+    if not url:
+        raise RuntimeError("HTTP 0")
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(url, data, {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            code = getattr(resp, "status", 200)
+            if code >= 300:
+                raise RuntimeError(f"HTTP {code}")
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"HTTP {exc.code}") from None
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(exc.__class__.__name__) from None
+
+
+def needed_tfs():
+    out = {}
+    for _sid, seg, tf, *_rest in PILOT:
+        out.setdefault(seg, set()).add(tf)
+    return out
+
+
+def build_market(now):
+    now_ts = pd.Timestamp(now)
+    if now_ts.tzinfo is None:
+        now_ts = now_ts.tz_localize("UTC")
+    start_ms = int((START - pd.Timedelta(hours=WARMUP_HOURS)).timestamp() * 1000)
+    end_ms = int(now_ts.timestamp() * 1000)
+    fund_from = int((START - pd.Timedelta(days=45)).timestamp() * 1000)
+    need = needed_tfs()
+    need_fund = "MID_FUND_SHORT" in {row[0] for row in PILOT}
+    frames = {}
+    forming = {}
+    errors = []
+    for seg, tfs in need.items():
+        for coin in SEGMENTS[seg]:
+            try:
+                raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000)
+                closed, open_px = hl.split_closed(raw, now_ts, "1h")
+                if closed is None or len(closed) < 1500:
+                    errors.append(f"{coin}: sin velas suficientes")
+                    continue
+                closed = closed.copy()
+                closed["qv"] = closed.v * closed.c
+                fund = None
+                if need_fund and seg == "midcaps":
+                    try:
+                        fund = hl.funding_8h(coin, fund_from, end_ms)
+                    except Exception:
+                        errors.append(f"{coin}: sin funding")
+                        fund = None
+                frames[coin] = {}
+                for tf in tfs:
+                    frames[coin][tf] = frame(closed, tf, fund if tf == "4h" or seg == "midcaps" else None)
+                if open_px is not None:
+                    forming[coin] = open_px
+            except Exception as exc:
+                errors.append(f"{coin}: {exc.__class__.__name__}")
+    return frames, forming, errors
+
+
+def minute_windows(state, now):
+    """Ventana de 2 minutos desde la apertura prevista, solo para entradas maker aún pendientes."""
+    windows = {}
+    now_ts = pd.Timestamp(now)
+    if now_ts.tzinfo is None:
+        now_ts = now_ts.tz_localize("UTC")
+    for pos in state.get("positions") or []:
+        if pos.get("fill_status") != "pendiente":
+            continue
+        try:
+            start = pd.Timestamp(pos["entry_time"])
+            if start.tzinfo is None:
+                start = start.tz_localize("UTC")
+            start_ms = int(start.timestamp() * 1000)
+            end_ms = start_ms + 3 * 60_000
+            if end_ms > int(now_ts.timestamp() * 1000):
+                continue
+            df = hl.candles(pos["coin"], "1m", start_ms, end_ms)
+            if df is None or not len(df):
+                continue
+            df = df[(df.index >= start) & (df.index < start + pd.Timedelta(minutes=2))]
+            windows[pos["event_id"]] = [(float(r.o), float(r.h), float(r.l), float(r.c)) for r in df.itertuples()]
+        except Exception:
+            continue
+    return windows
+
+
+def load_sz():
+    base = json.loads(SZ_PATH.read_text(encoding="utf-8")) if SZ_PATH.exists() else {}
+    try:
+        live = hl.meta_map()
+    except Exception:
+        print("meta de Hyperliquid no disponible; se usan los decimales guardados")
+        return base
+    base.update(live)
+    return base
+
+
+def main():
+    dry = dry_run_enabled()
+    paused = _truthy("SEG_PAUSED", False)
+    if not dry and not (os.environ.get("WT_WEBHOOK_URL") or "").strip():
+        print("SEG_DRY_RUN está en vivo pero falta WT_WEBHOOK_URL. Se queda en ensayo.")
+        dry = True
+    cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    now = parse_now()
+    print(f"piloto seg_v1 {now.strftime('%Y-%m-%d %H:%M')} UTC dry_run={'sí' if dry else 'no'}")
+    frames, forming, errors = build_market(now)
+    for err in errors:
+        print(err)
+    state = load_state()
+    pending = any(p.get("fill_status") == "pendiente" for p in state.get("positions") or [])
+    windows = minute_windows(state, now) if pending else {}
+    result = run_once(
+        frames=frames,
+        forming=forming,
+        now=now,
+        state=state,
+        config=cfg,
+        codes=load_codes(),
+        sz=load_sz(),
+        dry_run=dry,
+        paused=paused,
+        kill_reset=os.environ.get("SEG_KILL_RESET") or "",
+        minute_windows=windows,
+        sender=None if dry else post_webhook,
+    )
+    for line in result["logs"]:
+        print(line)
+    save_outputs(result["state"], result["fills"], result["logs"])
+    summary = {
+        "source": "seg_v1",
+        "dry_run": dry,
+        "paused": paused,
+        "kill": bool(result["state"].get("kill_latched")),
+        "open": len(result["state"].get("positions") or []),
+        "payloads": len(result["payloads"]),
+    }
+    (BASE / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"piloto detenido: {exc.__class__.__name__}")
+        sys.exit(1)

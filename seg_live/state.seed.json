@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "positions": [],
+  "sent": {},
+  "closed": [],
+  "realized_r": 0.0,
+  "baseline_r": 0.0,
+  "dry_realized_r": 0.0,
+  "kill_latched": false,
+  "kill_reset_token": "",
+  "dry_archived": []
+}

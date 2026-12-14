@@ -75,6 +75,11 @@ class DetectorStateRaceTest(unittest.TestCase):
         scripts.mkdir()
         shutil.copy(REPO / "scripts" / "save_state.sh", scripts / "save_state.sh")
         shutil.copy(REPO / "scripts" / "copy_hl_save_state.sh", scripts / "copy_hl_save_state.sh")
+        shutil.copy(REPO / "scripts" / "seg_live_save_state.sh", scripts / "seg_live_save_state.sh")
+        (self.seed / "seg_live").mkdir()
+        (self.seed / "seg_live" / "state.json").write_text(
+            json.dumps({"version": 1, "marker": "seg-v1"}), encoding="utf-8"
+        )
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -112,6 +117,8 @@ class DetectorStateRaceTest(unittest.TestCase):
         self.assertEqual(book["last_run"], "paper-pass")
         copied = json.loads(show(self.bare, "copy_hl/state.json"))
         self.assertEqual(copied["marker"], "copy-v2")
+        seg = json.loads(show(self.bare, "seg_live/state.json"))
+        self.assertEqual(seg["marker"], "seg-v1")
 
     def test_copy_hl_save_keeps_paper_after_paper_rewrites(self):
         self.test_paper_save_keeps_copy_hl_after_remote_moves()
@@ -134,6 +141,31 @@ class DetectorStateRaceTest(unittest.TestCase):
         self.assertEqual(book["last_run"], "paper-pass")
         state = json.loads(show(self.bare, "data/detector_state.json"))
         self.assertEqual(state["marks"], ["paper-pass"])
+        seg = json.loads(show(self.bare, "seg_live/state.json"))
+        self.assertEqual(seg["marker"], "seg-v1")
+
+    def test_seg_live_save_keeps_paper_and_copy_hl(self):
+        self.test_copy_hl_save_keeps_paper_after_paper_rewrites()
+        base = self.tmp / "seg_state"
+        base.mkdir()
+        (base / "state.json").write_text(
+            json.dumps({"version": 1, "marker": "seg-v2", "positions": []}),
+            encoding="utf-8",
+        )
+        result = run(
+            ["bash", "scripts/seg_live_save_state.sh"],
+            self.work,
+            env={"GITHUB_ACTIONS": "true", "SEG_LIVE_BASE": str(base)},
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("seg_live guardado en detector-state", result.stdout)
+        seg = json.loads(show(self.bare, "seg_live/state.json"))
+        self.assertEqual(seg["marker"], "seg-v2")
+        copied = json.loads(show(self.bare, "copy_hl/state.json"))
+        self.assertEqual(copied["marker"], "copy-v3")
+        book = json.loads(show(self.bare, "data/trend4h/open.json"))
+        self.assertEqual(book["last_run"], "paper-pass")
 
 
 if __name__ == "__main__":

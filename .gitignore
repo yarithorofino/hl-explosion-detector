@@ -34,3 +34,4 @@ copy_hl/events.jsonl
 copy_hl/events/
 copy_hl/outbox/
 copy_hl/.lock
+seg_live_state/
