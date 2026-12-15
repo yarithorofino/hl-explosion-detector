@@ -12,9 +12,9 @@ import pandas as pd
 from seg_live.book import frame, levels_from_entry, manage_open, pending_signal, simulate
 from seg_live.engine import empty_state, run_once
 from seg_live.maker import chase_fill
-from seg_live.payloads import dumps, entry_payload, exit_payload
+from seg_live.payloads import apply_pair, code_status, dumps, entry_payload, exit_payload, pair_checklist, pair_code
 from seg_live.sizing import round_size, size_position
-from seg_live.spec import EXCLUDED, EXITS, PILOT
+from seg_live.spec import EXCLUDED, EXITS, PILOT, all_coins
 
 
 def walk(n=900, seed=4):
@@ -453,6 +453,58 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["capital_usd"] * cfg["risk_pct"], 4.5)
         self.assertEqual(cfg["max_positions"], 6)
         self.assertEqual(cfg["kill_r"], -10)
+
+
+class PairMapTests(unittest.TestCase):
+    def test_all_thirty_one_coins_use_the_cabinet_pair(self):
+        cfg = json.loads((Path(__file__).resolve().parent / "seg_live" / "config.json").read_text())
+        self.assertTrue(cfg["include_pair"])
+        self.assertEqual(cfg["pair_field"], "pair")
+        coins = all_coins()
+        self.assertEqual(len(coins), 31)
+        self.assertEqual(set(cfg["pair_codes"]), set(coins))
+        for coin in coins:
+            expected = f"{coin.upper()}-USDC"
+            self.assertEqual(pair_code(coin, cfg["pair_codes"]), expected)
+            self.assertEqual(cfg["pair_codes"][coin], expected)
+        self.assertEqual(cfg["pair_codes"]["kPEPE"], "KPEPE-USDC")
+        self.assertEqual(cfg["pair_codes"]["kBONK"], "KBONK-USDC")
+        self.assertEqual(cfg["pair_codes"]["kSHIB"], "KSHIB-USDC")
+        self.assertEqual(cfg["pair_codes"]["kFLOKI"], "KFLOKI-USDC")
+
+    def test_entry_and_exit_carry_the_pair(self):
+        cfg = json.loads((Path(__file__).resolve().parent / "seg_live" / "config.json").read_text())
+        entry, _notes = entry_payload(
+            "SECRETO-ENTRADA",
+            side=-1, size=1, entry=100, stop=104, tp=92, atr=2,
+            exit_rule="X2",
+            execution={"order_type": "market"},
+            amount_type="base", leverage=5,
+        )
+        exit_body = exit_payload("SECRETO-SALIDA", size=1, amount_type="base")
+        apply_pair(entry, "kPEPE", cfg)
+        apply_pair(exit_body, "kBONK", cfg)
+        self.assertEqual(entry["pair"], "KPEPE-USDC")
+        self.assertEqual(exit_body["pair"], "KBONK-USDC")
+        text = dumps(entry) + dumps(exit_body)
+        self.assertNotIn("SECRETO", text)
+        self.assertIn("KPEPE-USDC", text)
+
+    def test_dry_log_lists_codes_without_revealing_them(self):
+        secret = "ENTER-LONG_HYPERLIQUID_MULTIPLE-PAIRS_BOT_1H_" + "a" * 16
+        codes = {"BTC": {"enter_long": secret, "enter_short": secret, "exit_long": secret, "exit_short": secret}}
+        lines = pair_checklist(codes, all_coins(), {"BTC": "BTC-USDC", "kPEPE": "KPEPE-USDC"})
+        self.assertEqual(len(lines), 31)
+        btc = next(line for line in lines if line.startswith("par BTC "))
+        pepe = next(line for line in lines if line.startswith("par kPEPE "))
+        self.assertIn("BTC-USDC", btc)
+        self.assertIn("códigos=sí", btc)
+        self.assertIn("KPEPE-USDC", pepe)
+        self.assertIn("códigos=no", pepe)
+        blob = "\n".join(lines)
+        self.assertNotIn(secret, blob)
+        self.assertNotIn("MULTIPLE-PAIRS", blob)
+        self.assertEqual(code_status(codes, "BTC"), "sí")
 
 
 class PayloadSnapshotTests(unittest.TestCase):

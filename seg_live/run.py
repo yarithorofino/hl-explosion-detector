@@ -16,6 +16,8 @@ from seg_live import hl
 from seg_live.book import frame
 from seg_guard.hl_public import read_account
 from seg_live.engine import empty_state, parse_now, run_once
+from seg_live.payloads import pair_checklist
+from seg_live.spec import all_coins
 from seg_live.urls import webhook_url
 from seg_live.spec import PILOT, SEGMENTS, START, WARMUP_HOURS
 
@@ -271,6 +273,9 @@ def main():
     cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     now = parse_now()
     print(f"piloto seg_v1 {now.strftime('%Y-%m-%d %H:%M')} UTC dry_run={'sí' if dry else 'no'}")
+    codes = load_codes()
+    for line in pair_checklist(codes, all_coins(), cfg.get("pair_codes")):
+        print(line)
     frames, forming, errors = build_market(now)
     for err in errors:
         print(err)
@@ -283,7 +288,7 @@ def main():
         now=now,
         state=state,
         config=cfg,
-        codes=load_codes(),
+        codes=codes,
         sz=load_sz(),
         dry_run=dry,
         paused=paused,

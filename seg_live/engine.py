@@ -10,7 +10,7 @@ import pandas as pd
 
 from seg_live.book import BAR_HOURS, frame, levels_from_entry, manage_open, pending_signal
 from seg_live.maker import chase_fill
-from seg_live.payloads import dumps, entry_payload, exit_payload
+from seg_live.payloads import apply_pair, dumps, entry_payload, exit_payload
 from seg_live.sizing import size_position
 from seg_live.spec import (
     CAPITAL_USD,
@@ -72,6 +72,7 @@ def _cfg(cfg):
         "min_notional_usd": float(cfg.get("min_notional_usd", MIN_NOTIONAL_USD)),
         "amount_type": cfg.get("amount_type", "base"),
         "include_pair": bool(cfg.get("include_pair", False)),
+        "pair_field": cfg.get("pair_field") or "pair",
         "pair_codes": cfg.get("pair_codes") or {},
         "execution": cfg.get("execution") or {},
     }
@@ -386,8 +387,7 @@ def run_once(
                 size=pos["size"],
                 amount_type=cfg["amount_type"],
             )
-            if cfg["include_pair"]:
-                body["pair"] = cfg["pair_codes"].get(pos["coin"]) or pos["coin"]
+            apply_pair(body, pos["coin"], cfg)
             if not deliver("exit", exit_key, body, pos["coin"]):
                 still_open.append(pos)
                 continue
@@ -479,8 +479,7 @@ def run_once(
             amount_type=cfg["amount_type"],
             leverage=lev,
         )
-        if cfg["include_pair"]:
-            body["pair"] = cfg["pair_codes"].get(sig["coin"]) or sig["coin"]
+        apply_pair(body, sig["coin"], cfg)
         for note in notes:
             logs.append(f"aviso webhook {label}: {note}")
         if not deliver("entry", eid, body, sig["coin"]):

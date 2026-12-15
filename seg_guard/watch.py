@@ -13,10 +13,21 @@ from pathlib import Path
 from seg_guard.decide import empty_memory, incident_key, step
 from seg_guard.hl_public import read_account
 from seg_guard.levels import DEFAULT_WALLET, POLL_SECONDS, STATE_REFRESH_SECONDS
-from seg_live.payloads import dumps, exit_payload
+from seg_live.payloads import apply_pair, dumps, exit_payload, pair_checklist
 from seg_live.urls import webhook_url
 
 ROOT = Path(__file__).resolve().parent.parent
+CONFIG_PATH = ROOT / "seg_live" / "config.json"
+
+
+def _pair_cfg():
+    try:
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"include_pair": True, "pair_codes": {}}
+    if not isinstance(data, dict):
+        return {"include_pair": True, "pair_codes": {}}
+    return data
 BASE = Path(os.environ.get("SEG_GUARD_BASE") or (ROOT / "seg_guard_state"))
 PILOT_FILE = Path(os.environ.get("SEG_LIVE_STATE") or (ROOT / "seg_live_state" / "state.json"))
 
@@ -198,6 +209,7 @@ def handle(actions, memory, *, dry_run, codes, now):
             key = incident_key(action["coin"], action["side"], action["entryPx"])
             code = _code(codes, action["coin"], action["side"])
             body = exit_payload(code or "DRY", size=action["size"], amount_type="base")
+            apply_pair(body, action["coin"], _pair_cfg())
             redacted = dumps(body)
             if dry_run:
                 print(f"DRY_RUN cierre {action['coin']} {action['side']} tamaño={action['size']} {redacted}")
@@ -272,6 +284,9 @@ def run_for(seconds, poll=POLL_SECONDS):
     memory = load_memory()
     wallet = wallet_address()
     print(f"vigilante SL wallet={wallet} dry_run={'sí' if dry else 'no'} turno={seconds}s")
+    from seg_live.spec import all_coins
+    for line in pair_checklist(codes, all_coins(), _pair_cfg().get("pair_codes")):
+        print(line)
     deadline = time.time() + seconds
     last_refresh = 0.0
     while True:

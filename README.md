@@ -347,7 +347,9 @@ En **Settings → Actions → General → Workflow permissions**, elige **Read a
 
 El cron solo corre cuando este fichero está en `main`.
 
-`WT_ACTION_CODES` es un objeto. Cada moneda tiene `enter_long`, `enter_short`, `exit_long` y `exit_short` con el código que copia el cabinet. Un código `*` vale para todas si el bot tiene par dinámico. Ejemplo con códigos falsos:
+`WT_ACTION_CODES` es un objeto por moneda del motor (`kPEPE`, no `KPEPE`). Las monedas de un mismo bot repiten los mismos cuatro códigos. En ensayo, el registro escribe una línea por moneda: el par que se mandaría y si los cuatro códigos están, con los valores tapados.
+
+Ejemplo con códigos falsos:
 
 ```json
 {
@@ -367,7 +369,7 @@ El cron solo corre cuando este fichero está en `main`.
    - **Fuente de la señal** (`signalSource`): `trading_view` u `other`. Las dos aceptan el JSON y no piden una IP fija. No uses `custom`: GitHub Actions cambia de IP en cada ejecución y `custom` exige una IP aprobada. La fuente del bot tiene que ser la misma que la de la URL (`/bot/trading_view` o `/bot/other`).
    - **Formato de alerta** (`alertSettingsType`): `advanced_json`. El tamaño, el stop y el objetivo van en cada aviso, no en el bot.
    - Exchange: Hyperliquid perpetuos, el perfil del wallet nuevo.
-   - Pares: las 31 monedas del libro (BTC, ETH, SOL, BNB, XRP, ADA, DOGE, kPEPE, kBONK, WIF, kSHIB, kFLOKI, POPCAT, BOME, FARTCOIN, PNUT, MEME, AVAX, DOT, LINK, NEAR, OP, ARB, AAVE, UNI, INJ, SUI, TIA, ENA, LDO, ATOM). El código de par del cabinet tiene que ser el de esa lista. Si el cabinet usa otro código (por ejemplo `BTCUSDT`), pon el mapa en `pair_codes` de `seg_live/config.json` y `include_pair` en true. Con un código por moneda no hace falta.
+   - Pares: hasta 10 por bot. Los códigos de acción son del bot (`ENTER-LONG_HYPERLIQUID_MULTIPLE-PAIRS_<BOT>_1H_<hash>`), no de cada par. Las monedas de un mismo bot repiten esos cuatro códigos en `WT_ACTION_CODES`. El JSON lleva `"pair": "BTC-USDC"` (y `KPEPE-USDC`, `KBONK-USDC`, `KSHIB-USDC`, `KFLOKI-USDC` para las que en el motor empiezan por k minúscula). El mapa está en `pair_codes` de `seg_live/config.json`, con `include_pair` en true. El bot de 3x lleva MEME, BOME, POPCAT, PNUT y ATOM; el resto se reparte en los otros tres.
    - Apalancamiento **5** y `leverageBy` = **value**. Si lo dejas en `cost`, WunderTrading multiplica el tamaño por el apalancamiento y la posición queda cinco veces demasiado grande. En el wallet de Hyperliquid, el apalancamiento tiene que alcanzar ese 5 donde el mercado lo permita. POPCAT, BOME, MEME y PNUT llegan a 3; el motor recorta el nocional a ese tope. WIF, kFLOKI, OP, INJ, TIA, LDO y ATOM llegan a 5.
    - `multipleEntries`: false. `swingTrade`: false. `dynamicPair`: false si usas un código por moneda. `maxOpenPositions`: 6.
    - El timeframe del bot (1H) solo entra en el nombre del código. No decide la señal: eso lo hace este programa.
@@ -422,19 +424,19 @@ El libro de R sigue la vela cerrada del marco (1h o 4h), como el paper. El monit
 Una entrada de mercado (MAJ_RV2_SHORT, precios de ejemplo, código ya tapado):
 
 ```json
-{"code":"***","orderType":"market","amountPerTradeType":"base","amountPerTrade":1.25,"leverage":5,"stopLoss":{"priceDeviation":0.04},"stopLossOrderType":"market","placeConditionalOrdersOnExchange":true,"reduceOnly":false,"takeProfits":[{"priceDeviation":0.08,"portfolio":1}],"takeProfitOrderType":"best_bid_ask_limit"}
+{"code":"***","pair":"BTC-USDC","orderType":"market","amountPerTradeType":"base","amountPerTrade":1.25,"leverage":5,"stopLoss":{"priceDeviation":0.04},"stopLossOrderType":"market","placeConditionalOrdersOnExchange":true,"reduceOnly":false,"takeProfits":[{"priceDeviation":0.08,"portfolio":1}],"takeProfitOrderType":"best_bid_ask_limit"}
 ```
 
 Una entrada post-only (MID_ICHI_SHORT o MEM_KMR_SHORT) añade la persecución:
 
 ```json
-{"code":"***","orderType":"best_bid_ask_limit","orderTypeSettings":{"postOnly":true,"maxAttempts":3,"afterMaxAttemptsReached":"cancel","maxChaseDistance":0.0025},"amountPerTradeType":"base","amountPerTrade":1.25,"leverage":5,"stopLoss":{"priceDeviation":0.04},"stopLossOrderType":"market","placeConditionalOrdersOnExchange":true,"reduceOnly":false,"takeProfits":[{"priceDeviation":0.08,"portfolio":1}],"takeProfitOrderType":"best_bid_ask_limit"}
+{"code":"***","pair":"KPEPE-USDC","orderType":"best_bid_ask_limit","orderTypeSettings":{"postOnly":true,"maxAttempts":3,"afterMaxAttemptsReached":"cancel","maxChaseDistance":0.0025},"amountPerTradeType":"base","amountPerTrade":1.25,"leverage":5,"stopLoss":{"priceDeviation":0.04},"stopLossOrderType":"market","placeConditionalOrdersOnExchange":true,"reduceOnly":false,"takeProfits":[{"priceDeviation":0.08,"portfolio":1}],"takeProfitOrderType":"best_bid_ask_limit"}
 ```
 
 Una salida por tiempo:
 
 ```json
-{"code":"***","orderType":"market","reduceOnly":true,"amountPerTradeType":"base","amountPerTrade":1.25}
+{"code":"***","pair":"BTC-USDC","orderType":"market","reduceOnly":true,"amountPerTradeType":"base","amountPerTrade":1.25}
 ```
 
 El stop y el objetivo no generan otro cierre: si la vela los toca, el programa anota el R y no manda una segunda orden. X3, al no tener objetivo fijo, no lleva `takeProfits`; lleva `trailingStop` con `activation` y `execute`.
@@ -469,9 +471,15 @@ El estado queda en `seg_guard/` de `detector-state` (incidentes y cierres pedido
 
 Cuando el vigilante cierra, anota el `event_id` en `seg_guard/state.json`. La pasada horaria lee esa lista y, si el cierre ya se pidió, no manda otro: anota la salida y sigue. También mira la wallet: si la moneda ya no tiene posición real, no reenvía el cierre por tiempo. No reabre esa operación porque la señal sigue ocupada en la simulación del paper hasta que esa operación habría terminado, y el `event_id` ya está registrado.
 
-## Cuatro bots y una URL
+## Cuatro bots, códigos compartidos y el campo `pair`
 
-WunderTrading limita a 10 pares por bot, así que el piloto cabe en cuatro. La fuente `other` (o `trading_view`) publica una URL común, `/bot/other`, y el campo `code` elige el bot y la moneda. `WT_ACTION_CODES` sigue siendo un objeto por moneda (`kPEPE`, `kBONK`, …). Con esa URL común el motor no cambia. Si el cabinet enseñara una URL distinta por bot, el secreto opcional `WT_WEBHOOK_URLS` es un JSON `{"BTC": "https://...", "*": "https://..."}`. Si no está, se usa `WT_WEBHOOK_URL` para todas.
+WunderTrading limita a 10 pares por bot. El código de acción sale como `ENTER-LONG_HYPERLIQUID_MULTIPLE-PAIRS_<BOT>_1H_<hash>`: es del bot, no del par. Por eso cada aviso, de entrada o de salida, incluye el par.
+
+La documentación oficial no cierra el nombre de esa clave. En [UpsertSignalBot](https://wundertrading.com/docs/rest-api/schemas/upsertsignalbot), `dynamicPair` dice que cada señal nombra el par, y `pairsCodes` es la lista del bot. En una orden de la API el campo es `pairCode` ([SDK](https://github.com/wundertrading/wundertrading-sdk)). La guía de alertas ([JSON](https://help.3commas.io/en/articles/16281112-signal-bot-comprehensive-json-guide), el mismo servicio `wtalerts`) no lista `pair` entre los campos. El cabinet de Hyperliquid enseña `BTC-USDC`, `KPEPE-USDC`, `KBONK-USDC`, `KSHIB-USDC` y `KFLOKI-USDC`. Mandamos `"pair"` con ese texto. Si el ejemplo del cabinet usa otra clave, se cambia `pair_field` en `seg_live/config.json`.
+
+La fuente `other` publica una URL común, `/bot/other`, y el `code` elige el bot. Cuatro bots no exigen cuatro URL. Si el cabinet enseñara una distinta, el secreto opcional `WT_WEBHOOK_URLS` es un JSON `{"BTC": "https://...", "*": "https://..."}`.
+
+En ensayo, cada pasada del motor y cada turno del vigilante imprimen las 31 monedas: `par kPEPE -> KPEPE-USDC códigos=sí` o `códigos=no, faltan ...`. El código en sí no sale.
 
 ## Límites, y cómo pararlo
 
