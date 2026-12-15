@@ -103,6 +103,55 @@ def exit_payload(code, *, size, amount_type):
     }
 
 
+def pair_code(coin, pair_codes=None):
+    """Código de par del cabinet. kPEPE -> KPEPE-USDC. Un override en config gana."""
+    custom = (pair_codes or {}).get(coin)
+    if custom:
+        return str(custom)
+    return f"{str(coin).upper()}-USDC"
+
+
+def apply_pair(body, coin, cfg):
+    """Añade el par si el bot es multipar.
+
+    La doc oficial no nombra la clave del JSON de alerta. `dynamicPair` dice que
+    cada señal nombra el par, y el cabinet lista `BTC-USDC`. Mandamos `pair`
+    (o `pair_field` si se cambia en la config).
+    """
+    if cfg and cfg.get("include_pair"):
+        key = cfg.get("pair_field") or "pair"
+        body[key] = pair_code(coin, cfg.get("pair_codes"))
+    return body
+
+
+ACTION_KINDS = ("enter_long", "enter_short", "exit_long", "exit_short")
+
+
+def code_status(codes, coin):
+    """sí, o la lista de acciones que faltan. No devuelve el valor del código."""
+    block = {}
+    if isinstance(codes, dict):
+        own = codes.get(coin) or {}
+        star = codes.get("*") or {}
+        if isinstance(own, dict):
+            block.update(own)
+        if isinstance(star, dict):
+            for key, value in star.items():
+                block.setdefault(key, value)
+    missing = [kind for kind in ACTION_KINDS if not (isinstance(block, dict) and block.get(kind))]
+    if not missing:
+        return "sí"
+    return "no, faltan " + ", ".join(missing)
+
+
+def pair_checklist(codes, coins, pair_codes=None):
+    """Una línea por moneda, sin secretos."""
+    lines = []
+    for coin in coins:
+        lines.append(f"par {coin} -> {pair_code(coin, pair_codes)} códigos={code_status(codes, coin)}")
+    return lines
+
+
 def redact(payload):
     """El código de acción es un secreto. No sale en el registro."""
     data = json.loads(json.dumps(payload))

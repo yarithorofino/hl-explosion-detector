@@ -3,6 +3,7 @@
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
@@ -11,7 +12,7 @@ from seg_guard.decide import empty_memory, guard_already_closed, step
 from seg_guard.hl_public import parse_marks, parse_positions
 from seg_guard.levels import breached, effective_stop, initial_stop, near_liquidation, trail_fractions
 from seg_live.engine import empty_state, run_once
-from seg_live.payloads import entry_payload
+from seg_live.payloads import apply_pair, entry_payload, exit_payload
 
 
 def wallet(coin="BTC", side=-1, size=1.5, entry=100.0, liq=130.0):
@@ -185,6 +186,20 @@ class ParseTests(unittest.TestCase):
         got = parse_positions(raw)
         self.assertEqual(got[0]["side_name"], "short")
         self.assertEqual(got[0]["size"], 1.25)
+
+
+class GuardPairTests(unittest.TestCase):
+    def test_close_uses_the_same_pair_as_the_engine(self):
+        cfg = json.loads((Path(__file__).resolve().parent / "seg_live" / "config.json").read_text())
+        body = exit_payload("SECRETO", size=2, amount_type="base")
+        apply_pair(body, "kSHIB", cfg)
+        self.assertEqual(body["pair"], "KSHIB-USDC")
+        self.assertNotIn("SECRETO", dumps_redacted(body))
+
+
+def dumps_redacted(body):
+    from seg_live.payloads import dumps
+    return dumps(body)
 
 
 class CoordinationTests(unittest.TestCase):
