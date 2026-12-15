@@ -13,6 +13,7 @@ from pathlib import Path
 from seg_guard.decide import empty_memory, incident_key, step
 from seg_guard.hl_public import read_account
 from seg_guard.levels import DEFAULT_WALLET, POLL_SECONDS, STATE_REFRESH_SECONDS
+from seg_live.http import blocked, error_body, json_request
 from seg_live.payloads import apply_pair, dumps, exit_payload, pair_checklist
 from seg_live.urls import webhook_url
 
@@ -159,13 +160,19 @@ def post_wt(coin, body):
     if not url:
         raise RuntimeError("HTTP 0")
     data = json.dumps(body).encode()
-    req = urllib.request.Request(url, data, {"Content-Type": "application/json"})
+    req = json_request(url, data)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
             code = getattr(resp, "status", 200)
+            if blocked(code, raw):
+                raise RuntimeError("HTTP 403")
             if code >= 300:
                 raise RuntimeError(f"HTTP {code}")
     except urllib.error.HTTPError as exc:
+        raw = error_body(exc)
+        if blocked(exc.code, raw):
+            raise RuntimeError("HTTP 403") from None
         raise RuntimeError(f"HTTP {exc.code}") from None
     except RuntimeError:
         raise
@@ -181,14 +188,18 @@ def post_alert(event):
     payload = dict(event)
     payload["events"] = [dict(event)]
     data = json.dumps(payload, ensure_ascii=False).encode()
-    req = urllib.request.Request(
-        url, data,
-        {"Content-Type": "application/json", "Authorization": "Bearer " + token},
-    )
+    req = json_request(url, data, {"Authorization": "Bearer " + token})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
-            return f"http_{getattr(resp, 'status', 200)}"
+            raw = resp.read().decode("utf-8", errors="replace")
+            code = getattr(resp, "status", 200)
+            if blocked(code, raw):
+                return "bloqueo_403"
+            return f"http_{code}"
     except urllib.error.HTTPError as exc:
+        raw = error_body(exc)
+        if blocked(exc.code, raw):
+            return "bloqueo_403"
         return f"http_{exc.code}"
     except Exception as exc:
         return "error_" + exc.__class__.__name__

@@ -5,6 +5,8 @@ import urllib.request
 
 import pandas as pd
 
+from seg_live.http import json_request
+
 API = "https://api.hyperliquid.xyz/info"
 
 
@@ -13,7 +15,7 @@ def post(body, attempts=6):
     last = None
     for i in range(attempts):
         try:
-            req = urllib.request.Request(API, data, {"Content-Type": "application/json"})
+            req = json_request(API, data)
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.load(resp)
         except Exception as exc:

@@ -16,6 +16,7 @@ from seg_live import hl
 from seg_live.book import frame
 from seg_guard.hl_public import read_account
 from seg_live.engine import empty_state, parse_now, run_once
+from seg_live.http import blocked, error_body, json_request
 from seg_live.payloads import pair_checklist
 from seg_live.spec import all_coins
 from seg_live.urls import webhook_url
@@ -127,13 +128,19 @@ def post_webhook(body, coin=None):
     if not url:
         raise RuntimeError("HTTP 0")
     data = json.dumps(body).encode()
-    req = urllib.request.Request(url, data, {"Content-Type": "application/json"})
+    req = json_request(url, data)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
             code = getattr(resp, "status", 200)
+            if blocked(code, raw):
+                raise RuntimeError("HTTP 403")
             if code >= 300:
                 raise RuntimeError(f"HTTP {code}")
     except urllib.error.HTTPError as exc:
+        raw = error_body(exc)
+        if blocked(exc.code, raw):
+            raise RuntimeError("HTTP 403") from None
         raise RuntimeError(f"HTTP {exc.code}") from None
     except RuntimeError:
         raise

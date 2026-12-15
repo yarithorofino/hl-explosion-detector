@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from seg_live.http import json_request
 from seg_live.payloads import pair_code, redact
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,7 +82,7 @@ def redact_text(text, secrets):
 def post_exit(url, body, timeout=20):
     """Devuelve (status, cuerpo). El cuerpo puede contener el código; hay que taparlo fuera."""
     data = json.dumps(body).encode()
-    req = urllib.request.Request(url, data, {"Content-Type": "application/json"})
+    req = json_request(url, data)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
