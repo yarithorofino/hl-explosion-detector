@@ -481,6 +481,11 @@ La fuente `other` publica una URL común, `/bot/other`, y el `code` elige el bot
 
 En ensayo, cada pasada del motor y cada turno del vigilante imprimen las 31 monedas: `par kPEPE -> KPEPE-USDC códigos=sí` o `códigos=no, faltan ...`. El código en sí no sale.
 
+Para comprobar el campo del par, lanza a mano **Actions → Prueba de par WunderTrading** (no tiene horario).
+Manda solo `exit_long` y `exit_short` de una moneda, por defecto BTC con `pair` y el valor del mapa (`BTC-USDC`).
+Aborta si esa moneda tiene posición. Ignora el ensayo: es un cierre sin posición abierta.
+El registro muestra el HTTP y la respuesta, con el código tapado. En el log del bot se ve si el par cuadra o si WT lo rechaza.
+
 ## Límites, y cómo pararlo
 
 Si WunderTrading entero no responde, el cierre del vigilante tampoco sale: los dos usan el mismo webhook. Por eso el margen de la posición conviene que sea aislado, con el apalancamiento ya limitado, y no el margen cruzado de una cuenta grande. El vigilante avisa, no liquida por su cuenta.

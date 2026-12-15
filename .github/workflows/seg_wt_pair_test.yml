@@ -1,0 +1,59 @@
+# Prueba manual del campo de par. No tiene cron.
+# Manda solo exit_long y exit_short, y aborta si esa moneda tiene posición.
+
+name: Prueba de par WunderTrading
+
+on:
+  workflow_dispatch:
+    inputs:
+      coin:
+        description: "Moneda del motor (BTC, kPEPE, ...)"
+        required: false
+        default: BTC
+        type: string
+      pair_field:
+        description: "Nombre del campo JSON del par"
+        required: false
+        default: pair
+        type: string
+      pair_value:
+        description: "Valor del par. Vacío = mapeo del motor (BTC-USDC)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prueba:
+    name: par
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Preparar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Enviar dos cierres de prueba
+        env:
+          PAIR_TEST_COIN: ${{ inputs.coin }}
+          PAIR_TEST_FIELD: ${{ inputs.pair_field }}
+          PAIR_TEST_VALUE: ${{ inputs.pair_value }}
+          SEG_WALLET: ${{ vars.SEG_WALLET || '0x9Cb0dBA8502a08085eae4D65B19d165190AeCDEA' }}
+          WT_WEBHOOK_URL: ${{ secrets.WT_WEBHOOK_URL }}
+          WT_WEBHOOK_URLS: ${{ secrets.WT_WEBHOOK_URLS }}
+          WT_ACTION_CODES: ${{ secrets.WT_ACTION_CODES }}
+          PYTHONUNBUFFERED: "1"
+        run: python3 -m seg_live.pair_probe
