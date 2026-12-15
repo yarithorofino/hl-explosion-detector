@@ -296,6 +296,8 @@ def run_once(
     minute_windows=None,
     sender=None,
     start=None,
+    guard_closes=None,
+    open_coins=None,
 ):
     """Procesa salidas y, si caben, entradas. `sender` hace el POST; en ensayo no se llama.
 
@@ -318,7 +320,7 @@ def run_once(
     archive_dry_positions(state, dry_run, logs)
     fill_notes.extend(classify_fills(state, minute_windows, logs, now))
 
-    def deliver(kind, event_key, body, position_after):
+    def deliver(kind, event_key, body, coin):
         redacted = dumps(body)
         if dry_run:
             logs.append(f"DRY_RUN {kind} {redacted}")
@@ -329,7 +331,7 @@ def run_once(
             logs.append(f"sin webhook, no se envía {kind} {event_key.split(':')[1] if ':' in event_key else ''}")
             return False
         try:
-            sender(body)
+            sender(body, coin)
         except Exception as exc:
             msg = str(exc)
             safe = msg if msg.startswith("HTTP ") and len(msg) <= 12 else exc.__class__.__name__
@@ -358,6 +360,19 @@ def run_once(
         if exit_key in state["sent"]:
             _book(state, pos, result, cfg, logs)
             continue
+        from seg_guard.decide import guard_already_closed
+        already = guard_already_closed(guard_closes, pos)
+        flat = (
+            not pos.get("dry_run")
+            and open_coins is not None
+            and pos["coin"] not in open_coins
+        )
+        if already or flat:
+            why = "el vigilante ya pidió el cierre" if already else "la wallet ya no tiene la posición"
+            logs.append(f"{why} {pos['strategy']} {pos['coin']}; no se reenvía")
+            _mark(state, exit_key, "exit_vigilante", pos.get("dry_run"), now)
+            _book(state, pos, result, cfg, logs)
+            continue
         if reason == "tiempo":
             code = _code(codes, pos["coin"], _kind(pos["side"], "exit"))
             if not dry_run and not code:
@@ -373,7 +388,7 @@ def run_once(
             )
             if cfg["include_pair"]:
                 body["pair"] = cfg["pair_codes"].get(pos["coin"]) or pos["coin"]
-            if not deliver("exit", exit_key, body, pos):
+            if not deliver("exit", exit_key, body, pos["coin"]):
                 still_open.append(pos)
                 continue
         else:
@@ -468,7 +483,7 @@ def run_once(
             body["pair"] = cfg["pair_codes"].get(sig["coin"]) or sig["coin"]
         for note in notes:
             logs.append(f"aviso webhook {label}: {note}")
-        if not deliver("entry", eid, body, None):
+        if not deliver("entry", eid, body, sig["coin"]):
             continue
         close_t = _stamp(sig["signal_time"]) + pd.Timedelta(hours=BAR_HOURS[sig["tf"]])
         pos = {

@@ -80,6 +80,11 @@ class DetectorStateRaceTest(unittest.TestCase):
         (self.seed / "seg_live" / "state.json").write_text(
             json.dumps({"version": 1, "marker": "seg-v1"}), encoding="utf-8"
         )
+        (self.seed / "seg_guard").mkdir()
+        (self.seed / "seg_guard" / "state.json").write_text(
+            json.dumps({"version": 1, "marker": "guard-v1", "closes": []}), encoding="utf-8"
+        )
+        shutil.copy(REPO / "scripts" / "seg_guard_save_state.sh", scripts / "seg_guard_save_state.sh")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -119,6 +124,8 @@ class DetectorStateRaceTest(unittest.TestCase):
         self.assertEqual(copied["marker"], "copy-v2")
         seg = json.loads(show(self.bare, "seg_live/state.json"))
         self.assertEqual(seg["marker"], "seg-v1")
+        guard = json.loads(show(self.bare, "seg_guard/state.json"))
+        self.assertEqual(guard["marker"], "guard-v1")
 
     def test_copy_hl_save_keeps_paper_after_paper_rewrites(self):
         self.test_paper_save_keeps_copy_hl_after_remote_moves()
@@ -143,6 +150,8 @@ class DetectorStateRaceTest(unittest.TestCase):
         self.assertEqual(state["marks"], ["paper-pass"])
         seg = json.loads(show(self.bare, "seg_live/state.json"))
         self.assertEqual(seg["marker"], "seg-v1")
+        guard = json.loads(show(self.bare, "seg_guard/state.json"))
+        self.assertEqual(guard["marker"], "guard-v1")
 
     def test_seg_live_save_keeps_paper_and_copy_hl(self):
         self.test_copy_hl_save_keeps_paper_after_paper_rewrites()
@@ -166,6 +175,31 @@ class DetectorStateRaceTest(unittest.TestCase):
         self.assertEqual(copied["marker"], "copy-v3")
         book = json.loads(show(self.bare, "data/trend4h/open.json"))
         self.assertEqual(book["last_run"], "paper-pass")
+        guard = json.loads(show(self.bare, "seg_guard/state.json"))
+        self.assertEqual(guard["marker"], "guard-v1")
+
+    def test_seg_guard_save_keeps_the_other_books(self):
+        self.test_seg_live_save_keeps_paper_and_copy_hl()
+        base = self.tmp / "guard_state"
+        base.mkdir()
+        (base / "state.json").write_text(
+            json.dumps({"marker": "guard-v2", "closes": [{"event_id": "e1"}]}),
+            encoding="utf-8",
+        )
+        result = run(
+            ["bash", "scripts/seg_guard_save_state.sh"],
+            self.work,
+            env={"GITHUB_ACTIONS": "true", "SEG_GUARD_BASE": str(base)},
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("seg_guard guardado en detector-state", result.stdout)
+        guard = json.loads(show(self.bare, "seg_guard/state.json"))
+        self.assertEqual(guard["marker"], "guard-v2")
+        seg = json.loads(show(self.bare, "seg_live/state.json"))
+        self.assertEqual(seg["marker"], "seg-v2")
+        copied = json.loads(show(self.bare, "copy_hl/state.json"))
+        self.assertEqual(copied["marker"], "copy-v3")
 
 
 if __name__ == "__main__":

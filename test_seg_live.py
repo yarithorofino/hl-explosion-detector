@@ -268,7 +268,7 @@ class EngineTests(unittest.TestCase):
     def test_dry_run_logs_the_payload_without_posting_or_leaking_the_code(self):
         sent = []
 
-        def sender(body):
+        def sender(body, coin=None):
             sent.append(body)
 
         sig = _signal("BTC", "MAJ_RV2_SHORT", self.sig_time)
@@ -340,7 +340,7 @@ class EngineTests(unittest.TestCase):
                 state=state,
                 dry_run=False,
                 codes={"BTC": {"exit_short": "SECRETO-SALIDA"}, "ETH": {"enter_short": "SECRETO-ENTRADA"}},
-                sender=lambda body: None,
+                sender=lambda body, coin=None: None,
             )
         kinds = [p["kind"] for p in result["payloads"]]
         self.assertEqual(kinds, ["exit"])
@@ -435,7 +435,7 @@ class EngineTests(unittest.TestCase):
             "exit_time": self.now, "r": -1.0, "stop_actual": 104.0,
         }
         with patch("seg_live.engine.manage_open", return_value=closed):
-            result = self._run([], state=state, dry_run=False, sender=lambda body: (_ for _ in ()).throw(AssertionError("no")))
+            result = self._run([], state=state, dry_run=False, sender=lambda body, coin=None: (_ for _ in ()).throw(AssertionError("no")))
         self.assertEqual(result["payloads"], [])
         self.assertAlmostEqual(result["state"]["realized_r"], -1.0)
         self.assertTrue(any("cierre inferido" in line for line in result["logs"]))

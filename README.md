@@ -438,3 +438,43 @@ Una salida por tiempo:
 ```
 
 El stop y el objetivo no generan otro cierre: si la vela los toca, el programa anota el R y no manda una segunda orden. X3, al no tener objetivo fijo, no lleva `takeProfits`; lleva `trailingStop` con `activation` y `execute`.
+
+# Vigilante de SL
+
+En Hyperliquid, a través de WunderTrading, el stop no es una orden nativa del libro. Es un monitor de WunderTrading que, al tocar el nivel, manda un mercado. Si ese monitor falla, la posición se queda sin stop. El vigilante (`.github/workflows/seg_guard.yml`) mira la wallet del piloto y, si el mark ya pasó el stop y la posición sigue abierta, manda él el cierre.
+
+No usa claves del exchange. Lee la API pública (`clearinghouseState` y el `markPx`). La wallet por defecto es `0x9Cb0dBA8502a08085eae4D65B19d165190AeCDEA`. Se cambia con la variable `SEG_WALLET`.
+
+## Qué hace
+
+Cada turno dura unas 5 h 45, como el paper de copy_hl, y al salir encola el siguiente. Un cron cada 30 minutos cubre un turno que no llegó a encolarse. No hay dos vigilantes a la vez: si uno sigue, el siguiente espera.
+
+Cada 30 segundos:
+
+1. Lee las posiciones reales de la cuenta unificada.
+2. Cada 3 minutos refresca `seg_live/state.json` de `detector-state` para saber el stop previsto, el ATR y la regla de salida.
+3. Calcula el nivel como lo coloca WunderTrading. El aviso llevó una fracción de la entrada prevista (`priceDeviation`); WT la aplica a la entrada real (`entryPx`). Un fill a 102 con fracción 0,04 deja el stop en 102 × 1,04, no en el precio que tenía el paper. En X3, además, el trailing se activa cuando el precio a favor recorre 0,5 ATR y a partir de ahí el stop queda a 3 ATR de ese extremo, medidos como fracción de `entryPx`. El vigilante solo aprieta el stop con los marks que va viendo: si se pierde un pico entre lecturas, su trailing queda más holgado que el de WT, así que no cierra antes de tiempo.
+4. Si el mark ha pasado ese nivel por un 0,10% y la posición sigue así al menos 60 segundos, manda un cierre: código `exit_long` o `exit_short` de esa moneda, mercado, `reduceOnly`, cantidad igual al tamaño real. El 0,10% está por encima del ruido del mark (unos pocos puntos básicos) y muy por debajo de un stop de 1,5–2,5 ATR. Los 60 segundos descartan un pico que vuelve.
+5. Un solo cierre por posición e incidente (moneda, lado y precio de entrada). Si a los 2 minutos sigue abierta, o el POST falla, avisa una vez. No repite el cierre.
+
+También avisa, una vez por incidente, si hay una posición en la wallet que el piloto no tiene (espera 10 minutos, porque la pasada horaria tarda en guardar el estado), si el mark está a menos de un 5% de la liquidación, o si la API no responde durante 3 minutos.
+
+La alerta es un POST al mismo webhook que copy_hl (`COPY_HL_WEBHOOK_URL` y el secreto `COPYHL_WEBHOOK_TOKEN` como Bearer). El cuerpo lleva `source: "seg_guard"`, `type` (`sl_close_sent`, `sl_close_failed`, `orphan_position`, `near_liquidation`, `guard_down`), moneda, lado, tamaño, `entryPx`, `sl`, `mark`, `liquidationPx`, hora y `dry_run`. Va también dentro de `events`, que es como copy_hl envuelve los avisos.
+
+`SEG_DRY_RUN` sigue mandando: en ensayo no hay POST a WunderTrading, solo el registro de lo que haría, y la alerta sale igual con `dry_run: true`. Los códigos de acción se tapan como `***`.
+
+El estado queda en `seg_guard/` de `detector-state` (incidentes y cierres pedidos). Ese guardado no toca `seg_live/`, `copy_hl/`, `signals/` ni `data/`.
+
+## Coordinación con el motor horario
+
+Cuando el vigilante cierra, anota el `event_id` en `seg_guard/state.json`. La pasada horaria lee esa lista y, si el cierre ya se pidió, no manda otro: anota la salida y sigue. También mira la wallet: si la moneda ya no tiene posición real, no reenvía el cierre por tiempo. No reabre esa operación porque la señal sigue ocupada en la simulación del paper hasta que esa operación habría terminado, y el `event_id` ya está registrado.
+
+## Cuatro bots y una URL
+
+WunderTrading limita a 10 pares por bot, así que el piloto cabe en cuatro. La fuente `other` (o `trading_view`) publica una URL común, `/bot/other`, y el campo `code` elige el bot y la moneda. `WT_ACTION_CODES` sigue siendo un objeto por moneda (`kPEPE`, `kBONK`, …). Con esa URL común el motor no cambia. Si el cabinet enseñara una URL distinta por bot, el secreto opcional `WT_WEBHOOK_URLS` es un JSON `{"BTC": "https://...", "*": "https://..."}`. Si no está, se usa `WT_WEBHOOK_URL` para todas.
+
+## Límites, y cómo pararlo
+
+Si WunderTrading entero no responde, el cierre del vigilante tampoco sale: los dos usan el mismo webhook. Por eso el margen de la posición conviene que sea aislado, con el apalancamiento ya limitado, y no el margen cruzado de una cuenta grande. El vigilante avisa, no liquida por su cuenta.
+
+Para parar el vigilante: en Actions, cancela el turno que esté corriendo y desactiva el workflow **Vigilante SL seg_v1** (o no lo dejes en `main`). El cron de 30 minutos y el encadenado volverían a arrancarlo mientras el fichero siga en `main` y el workflow esté activo. Pausar el piloto con `SEG_PAUSED` no para el vigilante: si hay una posición abierta, el stop se sigue vigilando. `SEG_DRY_RUN=true` deja los cierres en ensayo.

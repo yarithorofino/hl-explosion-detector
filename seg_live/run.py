@@ -14,7 +14,9 @@ import pandas as pd
 
 from seg_live import hl
 from seg_live.book import frame
+from seg_guard.hl_public import read_account
 from seg_live.engine import empty_state, parse_now, run_once
+from seg_live.urls import webhook_url
 from seg_live.spec import PILOT, SEGMENTS, START, WARMUP_HOURS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -118,8 +120,8 @@ def save_outputs(state, fills, logs):
     event_path.write_text(body, encoding="utf-8")
 
 
-def post_webhook(body):
-    url = (os.environ.get("WT_WEBHOOK_URL") or "").strip()
+def post_webhook(body, coin=None):
+    url = webhook_url(coin)
     if not url:
         raise RuntimeError("HTTP 0")
     data = json.dumps(body).encode()
@@ -210,6 +212,45 @@ def minute_windows(state, now):
     return windows
 
 
+def load_guard_closes():
+    """Cierres que el vigilante ya pidió, para no mandar otro."""
+    path = Path(os.environ.get("SEG_GUARD_BASE") or (ROOT / "seg_guard_state")) / "state.json"
+    if not path.exists():
+        try:
+            import subprocess
+            shown = subprocess.run(
+                ["git", "show", "origin/detector-state:seg_guard/state.json"],
+                cwd=ROOT, capture_output=True, timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if shown.returncode != 0 or not shown.stdout:
+            return []
+        try:
+            data = json.loads(shown.stdout.decode("utf-8"))
+        except json.JSONDecodeError:
+            return []
+    else:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+    closes = data.get("closes") if isinstance(data, dict) else None
+    return closes if isinstance(closes, list) else []
+
+
+def load_open_coins():
+    """Monedas con posición real. None si la API no responde: no se inventa un plano."""
+    from seg_guard.levels import DEFAULT_WALLET
+    wallet = (os.environ.get("SEG_WALLET") or DEFAULT_WALLET).strip()
+    try:
+        positions, _marks = read_account(wallet)
+    except Exception:
+        print("no se pudo leer la wallet; las salidas no se filtran por la posición real")
+        return None
+    return {p["coin"] for p in positions}
+
+
 def load_sz():
     base = json.loads(SZ_PATH.read_text(encoding="utf-8")) if SZ_PATH.exists() else {}
     try:
@@ -224,7 +265,7 @@ def load_sz():
 def main():
     dry = dry_run_enabled()
     paused = _truthy("SEG_PAUSED", False)
-    if not dry and not (os.environ.get("WT_WEBHOOK_URL") or "").strip():
+    if not dry and not webhook_url():
         print("SEG_DRY_RUN está en vivo pero falta WT_WEBHOOK_URL. Se queda en ensayo.")
         dry = True
     cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -249,6 +290,8 @@ def main():
         kill_reset=os.environ.get("SEG_KILL_RESET") or "",
         minute_windows=windows,
         sender=None if dry else post_webhook,
+        guard_closes=load_guard_closes(),
+        open_coins=load_open_coins(),
     )
     for line in result["logs"]:
         print(line)
