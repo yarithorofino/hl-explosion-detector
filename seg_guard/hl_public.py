@@ -2,12 +2,14 @@
 import json
 import urllib.request
 
+from seg_live.http import json_request
+
 API = "https://api.hyperliquid.xyz/info"
 
 
 def post(body, timeout=20):
     data = json.dumps(body).encode()
-    req = urllib.request.Request(API, data, {"Content-Type": "application/json"})
+    req = json_request(API, data)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)
 
