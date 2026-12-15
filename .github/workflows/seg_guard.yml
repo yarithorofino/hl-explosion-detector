@@ -1,0 +1,61 @@
+# Vigilante del stop del piloto seg_v1.
+# Cada turno dura unas 5 h 45 y, antes de salir, encola el siguiente.
+# El cron de 30 min cubre un turno que no llegó a encolar. La concurrencia
+# deja el nuevo turno en espera: no hay dos vigilantes a la vez.
+
+name: Vigilante SL seg_v1
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_seconds:
+        description: "Segundos de prueba (0 = turno normal, hasta unas 5 h 45)"
+        required: false
+        default: 0
+        type: number
+
+concurrency:
+  group: seg-guard
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  vigilante:
+    name: seg_guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+          fetch-depth: 1
+
+      - name: Preparar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Turno del vigilante
+        env:
+          SEG_DRY_RUN: ${{ vars.SEG_DRY_RUN || 'true' }}
+          SEG_WALLET: ${{ vars.SEG_WALLET || '0x9Cb0dBA8502a08085eae4D65B19d165190AeCDEA' }}
+          WT_WEBHOOK_URL: ${{ secrets.WT_WEBHOOK_URL }}
+          WT_WEBHOOK_URLS: ${{ secrets.WT_WEBHOOK_URLS }}
+          WT_ACTION_CODES: ${{ secrets.WT_ACTION_CODES }}
+          COPYHL_WEBHOOK_TOKEN: ${{ secrets.COPYHL_WEBHOOK_TOKEN }}
+          COPY_HL_WEBHOOK_URL: https://api2.cursor.sh/automations/webhook/185887d6-10e3-5465-ab83-83cdfe261a8c
+          GITHUB_TOKEN: ${{ github.token }}
+          SEG_GUARD_MAX_SECONDS: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_seconds || '0' }}
+          SEG_GUARD_NO_CHAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_seconds > 0 && '1' || '0' }}
+          PYTHONUNBUFFERED: "1"
+        run: bash scripts/seg_guard_run.sh

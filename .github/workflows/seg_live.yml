@@ -46,7 +46,9 @@ jobs:
           SEG_DRY_RUN: ${{ vars.SEG_DRY_RUN || 'true' }}
           SEG_PAUSED: ${{ vars.SEG_PAUSED || 'false' }}
           SEG_KILL_RESET: ${{ vars.SEG_KILL_RESET }}
+          SEG_WALLET: ${{ vars.SEG_WALLET || '0x9Cb0dBA8502a08085eae4D65B19d165190AeCDEA' }}
           WT_WEBHOOK_URL: ${{ secrets.WT_WEBHOOK_URL }}
+          WT_WEBHOOK_URLS: ${{ secrets.WT_WEBHOOK_URLS }}
           WT_ACTION_CODES: ${{ secrets.WT_ACTION_CODES }}
           SEG_NOTIFY_URL: ${{ secrets.SEG_NOTIFY_URL }}
           PYTHONUNBUFFERED: "1"
