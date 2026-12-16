@@ -911,9 +911,12 @@ class RecoveryTests(unittest.TestCase):
 
     def _run(self, sigs_at, **kw):
         alerts = kw.pop("alerts", None)
-        def fake(frames, close_time, start=None):
+        def fake(frames, close_time, start=None, index=None):
             return list(sigs_at.get(_iso(close_time), []))
-        state = kw.pop("state", None) or empty_state()
+        state = kw.pop("state", None)
+        if state is None:
+            state = empty_state()
+            state["bars_done"] = ["2026-12-14T13:00:00Z"]
         with patch("seg_live.engine.signals_on_close", side_effect=fake):
             result = run_once(
                 frames={"BTC": {"1h": self.frame}},
@@ -942,13 +945,17 @@ class RecoveryTests(unittest.TestCase):
         sig["signal_time"] = pd.Timestamp("2026-12-14 11:00", tz="UTC")
         sig["event_id"] = "seg_v1:MAJ_RV2_SHORT:BTC:old"
         alerts = []
-        result = self._run({old: [sig]}, alerts=alerts)
+        prior = empty_state()
+        prior["bars_done"] = ["2026-12-14T10:00:00Z"]
+        result = self._run({old: [sig]}, alerts=alerts, state=prior)
         self.assertEqual(result["payloads"], [])
-        self.assertTrue(any(n["type"] == "signal_missed" and n["reason"] == "retraso" for n in result["notices"]))
-        self.assertEqual(len(alerts), 1)
-        self.assertEqual(alerts[0]["source"], "seg_guard")
-        self.assertEqual(alerts[0]["type"], "signal_missed")
-        self.assertTrue(alerts[0]["dry_run"])
+        missed = [n for n in result["notices"] if n["type"] == "signal_missed"]
+        self.assertEqual(len(missed), 1)
+        self.assertEqual(missed[0]["reason"], "retraso")
+        sent = [a for a in alerts if a["type"] == "signal_missed"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["source"], "seg_guard")
+        self.assertTrue(sent[0]["dry_run"])
 
     def test_discards_when_the_stop_is_already_crossed(self):
         alerts = []
@@ -969,10 +976,154 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(second["payloads"], [])
         self.assertEqual(len(second["state"]["positions"]), 1)
 
-    def test_rr_below_two_is_a_skip(self):
+    def test_recovered_rr_keeps_three_quarters_of_the_design(self):
+        # X2 diseña 2. A 99 queda la mitad: se descarta. En el precio de diseño, no.
         self.assertEqual(late_block_reason(-1, 100.0, 1.0, "X2", 99.0), "rr")
         self.assertIsNone(late_block_reason(-1, 100.0, 1.0, "X2", 100.0))
         self.assertEqual(late_block_reason(-1, 100.0, 1.0, "X2", 102.0), "stop_cruzado")
+        # X1 diseña 1:1. Al precio de la señal el R:R restante es el de diseño y se abre.
+        self.assertIsNone(late_block_reason(-1, 100.0, 1.0, "X1", 100.0))
+        self.assertEqual(late_block_reason(-1, 100.0, 1.0, "X1", 99.2), "rr")
+
+    def test_first_pass_does_not_alert_hours_before_the_first_done_bar(self):
+        """El estado de producción de hoy empieza en 2026-12-16T12:00Z."""
+        self.now = datetime(2026, 12, 16, 18, 10, tzinfo=timezone.utc)
+        seen = []
+
+        def fake(frames, close_time, start=None, index=None):
+            seen.append(_iso(close_time))
+            if _iso(close_time) == "2026-12-16T11:00:00Z":
+                return [self.sig]
+            return []
+
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T12:00:00Z"]
+        alerts = []
+        with patch("seg_live.engine.signals_on_close", side_effect=fake):
+            result = run_once(
+                frames={"BTC": {"1h": self.frame}},
+                forming=None,
+                now=self.now,
+                state=state,
+                dry_run=True,
+                sz={"BTC": {"szDecimals": 5, "maxLeverage": 40}},
+                marks={"BTC": 100.0},
+                alerter=alerts.append,
+            )
+        self.assertTrue(all(hour >= "2026-12-16T12:00:00Z" for hour in seen))
+        for note in result["notices"]:
+            hour = note.get("hour") or note.get("signal_time") or ""
+            self.assertGreaterEqual(hour, "2026-12-16T12:00:00Z")
+        self.assertIn("2026-12-16T11:00:00Z", result["state"]["bars_done"])
+        self.assertTrue(all((a.get("hour") or a.get("signal_time") or "") >= "2026-12-16T12:00:00Z" for a in alerts))
+
+    def test_a_current_bar_older_than_55_minutes_is_late_not_dropped(self):
+        # Minuto 2: la vela vigente es la de las 15:00, cerrada hace 62 minutos.
+        self.now = datetime(2026, 12, 14, 16, 2, tzinfo=timezone.utc)
+        close = "2026-12-14T15:00:00Z"
+        sig = dict(self.sig)
+        sig["signal_time"] = pd.Timestamp("2026-12-14 14:00", tz="UTC")
+        sig["event_id"] = "seg_v1:MAJ_RV2_SHORT:BTC:late-current"
+        idx = pd.DatetimeIndex([sig["signal_time"]], tz="UTC")
+        self.frame = pd.DataFrame(
+            {"o": [100.0], "h": [100.0], "l": [100.0], "c": [100.0], "v": [1.0]},
+            index=idx,
+        )
+        result = self._run({close: [sig]})
+        self.assertEqual(len(result["payloads"]), 1)
+        self.assertTrue(result["state"]["positions"][0]["recovered"])
+
+    def test_a_failed_send_retries_once_alert_and_keeps_the_hour_open(self):
+        calls = {"n": 0}
+        alerts = []
+
+        def sender(body, coin=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("HTTP 400")
+
+        def run(state):
+            def fake(frames, close_time, start=None, index=None):
+                return [self.sig] if _iso(close_time) == self.close else []
+            with patch("seg_live.engine.signals_on_close", side_effect=fake):
+                return run_once(
+                    frames={"BTC": {"1h": self.frame}},
+                    forming=None,
+                    now=self.now,
+                    state=state,
+                    dry_run=False,
+                    codes={"BTC": {"enter_short": "CODIGO"}},
+                    sender=sender,
+                    sz={"BTC": {"szDecimals": 5, "maxLeverage": 40}},
+                    marks={"BTC": 100.0},
+                    alerter=alerts.append,
+                    wallet=[],
+                    wallet_known=True,
+                    config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+                )
+
+        started = empty_state()
+        started["bars_done"] = ["2026-12-14T13:00:00Z"]
+        first = run(started)
+        self.assertEqual(first["payloads"], [])
+        self.assertNotIn(self.close, first["state"]["bars_done"])
+        self.assertEqual([a["reason"] for a in alerts], ["envio"])
+        second = run(first["state"])
+        self.assertEqual(len(second["payloads"]), 1)
+        self.assertEqual(len(alerts), 1)
+        self.assertNotIn("CODIGO", "\n".join(second["logs"]))
+
+    def test_two_passes_on_the_same_initial_state_send_one_entry(self):
+        import copy
+        import os
+        initial = empty_state()
+        initial["bars_done"] = ["2026-12-14T13:00:00Z"]
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"SEG_LIVE_BASE": tmp}):
+                def fake(frames, close_time, start=None, index=None):
+                    return [self.sig] if _iso(close_time) == self.close else []
+                def once(state):
+                    with patch("seg_live.engine.signals_on_close", side_effect=fake):
+                        return run_once(
+                            frames={"BTC": {"1h": self.frame}},
+                            forming=None,
+                            now=self.now,
+                            state=state,
+                            dry_run=True,
+                            sz={"BTC": {"szDecimals": 5, "maxLeverage": 40}},
+                            marks={"BTC": 100.0},
+                            config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+                        )
+                first = once(copy.deepcopy(initial))
+                second = once(copy.deepcopy(initial))
+        self.assertEqual(len(first["payloads"]), 1)
+        self.assertEqual(second["payloads"], [])
+
+    def test_recovered_signal_close_is_the_signal_bar(self):
+        later = pd.Timestamp("2026-12-14 14:00", tz="UTC")
+        idx = pd.DatetimeIndex([self.sig_time, later], tz="UTC")
+        self.frame = pd.DataFrame(
+            {"o": [100.0, 100.0], "h": [101.0, 101.0], "l": [99.0, 99.0], "c": [100.0, 130.0], "v": [1.0, 1.0]},
+            index=idx,
+        )
+        result = self._run({self.close: [self.sig]})
+        self.assertEqual(len(result["payloads"]), 1)
+        self.assertAlmostEqual(result["state"]["positions"][0]["signal_close"], 100.0)
+
+    def test_signal_index_matches_scanning_each_close(self):
+        from seg_live.engine import signal_index, signals_on_close
+        raw = walk(n=900, seed=4)
+        frames = {"BTC": {"1h": raw}}
+        index = signal_index(frames)
+        closes = list(raw.index[10::15])
+        for ts in closes:
+            close = ts + pd.Timedelta(hours=1)
+            direct = signals_on_close(frames, close)
+            cached = signals_on_close(frames, close, index=index)
+            self.assertEqual(
+                [s["event_id"] for s in direct],
+                [s["event_id"] for s in cached],
+            )
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 El estado de la cuenta no filtra señales, salvo el tope de 6 posiciones, una posición
 por moneda y el kill switch. Una repetición con el mismo estado no vuelve a enviar.
 """
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from seg_live.book import BAR_HOURS, frame, levels_from_entry, manage_open, pending_signal
+from seg_live.book import BAR_HOURS, _walk, frame, levels_from_entry, manage_open, mask_for, pending_signal
 from seg_live.maker import chase_fill
 from seg_live.payloads import apply_pair, dumps, entry_payload, exit_payload
 from seg_live.schedule import bar_key
@@ -33,8 +34,9 @@ FRESH = pd.Timedelta(minutes=55)
 RECOVER = pd.Timedelta(hours=2)
 # Huecos más viejos que esto no se reexploran: evita reavisar toda la historia.
 LOOKBACK_HOURS = 48
-# R:R mínimo (beneficio / riesgo) para mandar una entrada recuperada.
-RR_MIN = 2.0
+# Una entrada recuperada exige que quede al menos esta fracción del R:R de diseño
+# (tpx/ksl del preset). X1 diseña 1:1; un suelo de 2 lo descartaría siempre.
+RR_KEEP = 0.75
 # Tres intentos de 40 s: las dos primeras velas de 1 minuto cubren la ventana.
 FILL_BARS = 2
 
@@ -58,6 +60,7 @@ def empty_state():
         "dry_archived": [],
         "bars_done": [],
         "notices": {},
+        "claims": {},
     }
 
 
@@ -157,9 +160,71 @@ def iter_close_hours(now, lookback=LOOKBACK_HOURS):
         t += pd.Timedelta(hours=1)
 
 
-def signals_on_close(frames, close_time, start=None):
+def _sig_dict(sid, seg, tf, regla, filt, ex, coin, side, i, T, A, ksl, tpx):
+    return {
+        "strategy": sid,
+        "segment": seg,
+        "tf": tf,
+        "rule": regla,
+        "filter": filt,
+        "exit_rule": ex,
+        "coin": coin,
+        "side": side,
+        "side_name": "long" if side == 1 else "short",
+        "i": int(i),
+        "signal_time": T[i],
+        "atr": float(A[i]),
+        "ksl": ksl,
+        "tpx": tpx,
+        "event_id": f"seg_v1:{sid}:{coin}:{int(pd.Timestamp(T[i]).timestamp() * 1000)}",
+    }
+
+
+def signal_index(frames, start=None):
+    """Indicadores una vez por serie. La clave es el cierre de la vela de señal.
+
+    Una vela sale aquí solo si `pending_signal`, con el histórico cortado en
+    esa vela, también la devolvería. El resultado tiene que coincidir.
+    """
+    from seg_live.spec import EXITS, START
+    import numpy as np
+
+    start = START if start is None else start
+    out = {}
+    for sid, seg, tf, regla, side, filt, ex in PILOT:
+        ksl, tpx, _, _ = EXITS[ex]
+        hours = BAR_HOURS[tf]
+        for coin in SEGMENTS[seg]:
+            d = (frames.get(coin) or {}).get(tf)
+            if d is None or len(d) < 3:
+                continue
+            m, A = mask_for(d, regla, side, filt)
+            O = d.o.to_numpy(dtype=float)
+            H = d.h.to_numpy(dtype=float)
+            L = d.l.to_numpy(dtype=float)
+            C = d.c.to_numpy(dtype=float)
+            T = d.index
+            n = len(d)
+            busy = -1
+            for j in np.flatnonzero(m):
+                if T[j] < start or j <= busy or not (A[j] > 0):
+                    continue
+                close_t = _stamp(T[j]) + pd.Timedelta(hours=hours)
+                out.setdefault(close_t, []).append(
+                    _sig_dict(sid, seg, tf, regla, filt, ex, coin, side, j, T, A, ksl, tpx)
+                )
+                if j + 1 >= n or not (O[j + 1] > 0):
+                    continue
+                x, _, k, _ = _walk(side, j, float(O[j + 1]), float(A[j]), ex, O, H, L, C)
+                busy = n if x is None or k is None else k
+    return out
+
+
+def signals_on_close(frames, close_time, start=None, index=None):
     """Señales cuya vela cierra exactamente en `close_time` (1h, o 4h si toca)."""
     close_time = _stamp(close_time)
+    if index is not None:
+        return list(index.get(close_time, []))
     found = []
     for sid, seg, tf, regla, side, filt, ex in PILOT:
         hours = BAR_HOURS[tf]
@@ -217,8 +282,10 @@ def _planned_entry(sig, frame_df):
 def late_block_reason(side, planned, atr, exit_rule, market):
     """None si la entrada recuperada sigue siendo válida al precio actual.
 
-    El stop y el TP son los de la entrada a tiempo. Si el precio ya los cruzó,
-    o el beneficio hasta TP1 no llega al doble del riesgo, no se abre.
+    El stop y el TP son los de la vela de señal. No se abre si el precio ya
+    cruzó el stop, ni si cruzó el TP, ni si el R:R que queda (distancia al TP
+    / distancia al stop) es menos de RR_KEEP veces el R:R de diseño (tpx/ksl).
+    Un preset sin TP, como X3, solo mira el stop.
     """
     lv = levels_from_entry(side, planned, atr, exit_rule)
     stop, tp = lv["stop"], lv["tp"]
@@ -226,11 +293,17 @@ def late_block_reason(side, planned, atr, exit_rule, market):
         return "stop_cruzado"
     if side == -1 and market >= stop:
         return "stop_cruzado"
-    if tp is not None:
-        risk = abs(float(market) - float(stop))
-        reward = (float(tp) - float(market)) * side
-        if risk <= 0 or reward / risk < RR_MIN:
-            return "rr"
+    if tp is None or lv["tpx"] <= 0 or lv["ksl"] <= 0:
+        return None
+    if side == 1 and market >= tp:
+        return "rr"
+    if side == -1 and market <= tp:
+        return "rr"
+    risk = abs(float(market) - float(stop))
+    reward = (float(tp) - float(market)) * side
+    design = lv["tpx"] / lv["ksl"]
+    if risk <= 0 or design <= 0 or (reward / risk) < RR_KEEP * design:
+        return "rr"
     return None
 
 
@@ -487,6 +560,80 @@ def slot_key(strategy, coin, signal_time):
     return f"{strategy}|{coin}|{_iso(signal_time)}"
 
 
+def _claim_path(base, slot):
+    name = hashlib.sha256(slot.encode("utf-8")).hexdigest()
+    return Path(base) / "claims" / name
+
+
+def _run_id():
+    return os.environ.get("GITHUB_RUN_ID") or f"local-{os.getpid()}"
+
+
+def claim_entry(state, slot, eid):
+    """Reserva la entrada. False si otro proceso ya la tiene.
+
+    En el mismo disco, el fichero se crea en exclusiva. En Actions, además se
+    empuja a detector-state y se acepta solo si el claim que queda es el nuestro:
+    el merge deja el primero que llegó.
+    """
+    if slot in (state.get("claims") or {}) or eid in (state.get("sent") or {}):
+        owner = (state.get("claims") or {}).get(slot) or {}
+        if owner.get("event_id") not in (None, eid) or eid in (state.get("sent") or {}):
+            return False
+    run_id = _run_id()
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if base:
+        path = _claim_path(base, slot)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return False
+        try:
+            os.write(fd, run_id.encode("utf-8"))
+        finally:
+            os.close(fd)
+    state.setdefault("claims", {})[slot] = {"run": run_id, "event_id": eid, "at": _iso(_stamp(pd.Timestamp.now(tz="UTC")))}
+    if os.environ.get("GITHUB_ACTIONS") == "true" and base:
+        if not _push_claim(base, slot, run_id):
+            release_claim(slot, run_id)
+            state["claims"].pop(slot, None)
+            return False
+    return True
+
+
+def release_claim(slot, run_id=None):
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if not base:
+        return
+    path = _claim_path(base, slot)
+    try:
+        if run_id is not None and path.read_text(encoding="utf-8") != run_id:
+            return
+        path.unlink()
+    except OSError:
+        return
+
+
+def _push_claim(base, slot, run_id):
+    """Empuja el estado y comprueba que el claim remoto es el nuestro."""
+    import subprocess
+    script = Path(__file__).resolve().parent.parent / "scripts" / "seg_live_save_state.sh"
+    try:
+        proc = subprocess.run(["bash", str(script)], cwd=str(script.parent.parent), check=False)
+    except OSError:
+        return False
+    if proc.returncode != 0:
+        return False
+    path = Path(base) / "state.json"
+    try:
+        disk = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    owner = ((disk.get("claims") or {}).get(slot) or {}).get("run")
+    return owner == run_id
+
+
 def send_uncertain(exc):
     """Timeout o 5xx: el POST pudo ejecutarse. Un 4xx no."""
     msg = str(exc).strip()
@@ -729,8 +876,8 @@ def run_once(
             done_at_start.append(_stamp(item))
         except (TypeError, ValueError):
             continue
-    span_lo = min(done_at_start) if done_at_start else None
-    span_hi = max(done_at_start) if done_at_start else None
+    anchor = min(done_at_start) if done_at_start else current_close
+    sig_index = signal_index(frames, start=start)
 
     def _mark_hour(key):
         hechos = list(state.get("bars_done") or [])
@@ -776,6 +923,38 @@ def run_once(
                 alerter(dict(row))
             except Exception as exc:
                 logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+
+    def _alert_envio_once(sig, delay_s):
+        """Avisa del fallo una vez, sin cerrar la señal: se reintenta dentro de las 2 h."""
+        key = f"envio:{sig['event_id']}"
+        if key in state["notices"]:
+            logs.append(f"reintento {sig['strategy']} {sig['coin']} sin repetir el aviso de envío")
+            return
+        state["notices"][key] = {"at": _iso(now), "type": "signal_skipped", "reason": "envio"}
+        row = {
+            "source": "seg_guard",
+            "at": _iso(now),
+            "type": "signal_skipped",
+            "reason": "envio",
+            "delay_s": int(delay_s),
+            "dry_run": bool(dry_run),
+            "strategy": sig["strategy"],
+            "coin": sig["coin"],
+            "side": sig["side_name"],
+            "signal_time": _iso(sig["signal_time"]),
+        }
+        notices.append(row)
+        logs.append(
+            f"signal_skipped {sig['strategy']} {sig['coin']} {sig['side_name']} "
+            f"vela={row['signal_time']} motivo=envio retraso={int(delay_s)}s"
+        )
+        if alerter is not None:
+            try:
+                alerter(dict(row))
+            except Exception as exc:
+                logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+
+    hold_hour = {"retry": False}
 
     def consider(sig, *, late):
         eid = sig["event_id"]
@@ -896,11 +1075,22 @@ def run_once(
         apply_pair(body, sig["coin"], cfg)
         for note in notes_wh:
             logs.append(f"aviso webhook {label}: {note}")
+        if not claim_entry(state, slot, eid):
+            logs.append(f"salto {label}: señal ya reservada")
+            return
         sent_how = deliver("entry", eid, body, sig["coin"], slot=slot)
         if not sent_how:
-            notice("signal_skipped", "envio", sig, delay_s=delay_s)
+            release_claim(slot, (state.get("claims") or {}).get(slot, {}).get("run"))
+            state.get("claims", {}).pop(slot, None)
+            _alert_envio_once(sig, delay_s)
+            hold_hour["retry"] = True
             return
         close_t = signal_close_time(sig)
+        sig_t = _stamp(sig["signal_time"])
+        if sig_t in d.index:
+            signal_px = float(d.loc[sig_t].c)
+        else:
+            signal_px = float(d.c.iloc[-1])
         pos = {
             "event_id": eid,
             "strategy": sig["strategy"],
@@ -923,7 +1113,7 @@ def run_once(
             "order_type": execution["order_type"],
             "after_max_attempts": execution["after_max_attempts"],
             "chase": execution["max_chase_distance"],
-            "signal_close": float(d.c.iloc[-1]),
+            "signal_close": signal_px,
             "send_price": send_px,
             "recovered": bool(late),
             "dry_run": bool(dry_run),
@@ -947,6 +1137,9 @@ def run_once(
     for close_t in iter_close_hours(now):
         key = _iso(close_t)
         age = _stamp(now) - close_t
+        if close_t < anchor:
+            _mark_hour(key)
+            continue
         if key in (state.get("bars_done") or []):
             if key == vela:
                 logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
@@ -957,9 +1150,8 @@ def run_once(
                 logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
             continue
         if age > RECOVER:
-            if span_lo is not None and span_lo <= close_t <= max(span_hi, current_close):
-                notice("hour_gap", "hueco", hour=key, delay_s=int(age.total_seconds()))
-            for sig in signals_on_close(frames, close_t, start=start):
+            notice("hour_gap", "hueco", hour=key, delay_s=int(age.total_seconds()))
+            for sig in signals_on_close(frames, close_t, start=start, index=sig_index):
                 notice(
                     "signal_missed",
                     "retraso",
@@ -968,13 +1160,16 @@ def run_once(
                 )
             _mark_hour(key)
             continue
-        if key == vela:
-            for sig in collect_signals(frames, now, start=start):
-                consider(sig, late=False)
+        hold_hour["retry"] = False
+        late_hour = key != vela or age > FRESH
+        if late_hour:
+            batch = signals_on_close(frames, close_t, start=start, index=sig_index)
         else:
-            for sig in signals_on_close(frames, close_t, start=start):
-                consider(sig, late=True)
-        _mark_hour(key)
+            batch = collect_signals(frames, now, start=start)
+        for sig in batch:
+            consider(sig, late=late_hour)
+        if not hold_hour["retry"]:
+            _mark_hour(key)
 
     if state.get("kill_latched"):
         logs.append("estado: KILL SWITCH ACTIVO")

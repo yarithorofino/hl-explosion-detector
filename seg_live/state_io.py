@@ -66,6 +66,8 @@ def migrate_state(state):
     state.setdefault("kill_reset_token", "")
     if not isinstance(state.get("notices"), dict):
         state["notices"] = {}
+    if not isinstance(state.get("claims"), dict):
+        state["claims"] = {}
     return state
 
 
@@ -85,6 +87,10 @@ def merge_into(state, disk):
     for key, value in (disk.get("notices") or {}).items():
         notices.setdefault(key, value)
     state["notices"] = notices
+    claims = dict(disk.get("claims") or {})
+    for key, value in (state.get("claims") or {}).items():
+        claims.setdefault(key, value)
+    state["claims"] = claims
     ids = {p.get("event_id") for p in state.get("positions") or []}
     for pos in disk.get("positions") or []:
         if not isinstance(pos, dict):
@@ -122,6 +128,10 @@ def merge_live(local, remote):
     notices = dict(remote.get("notices") or {})
     notices.update(local.get("notices") or {})
     out["notices"] = notices
+    claims = dict(remote.get("claims") or {})
+    for key, value in (local.get("claims") or {}).items():
+        claims.setdefault(key, value)
+    out["claims"] = claims
     out["positions"] = kept
     out["closed"] = list(closed.values())[-500:]
     if closed:
