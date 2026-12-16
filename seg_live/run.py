@@ -98,7 +98,7 @@ def assert_clean(text, label):
             raise RuntimeError(f"{label} contiene un secreto; no se guarda")
 
 
-def save_outputs(state, fills, logs):
+def save_outputs(state, fills, logs, notices=None):
     BASE.mkdir(parents=True, exist_ok=True)
     state_path = BASE / "state.json"
     text = json.dumps(state, ensure_ascii=False, indent=1) + "\n"
@@ -118,6 +118,7 @@ def save_outputs(state, fills, logs):
     extra = "".join(
         json.dumps({"at": now, "msg": line}, ensure_ascii=False) + "\n" for line in logs
     )
+    extra += "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in (notices or []))
     merged = (prev + extra).splitlines()
     body = "\n".join(merged[-2000:]) + "\n"
     assert_clean(body, "el registro")
@@ -276,15 +277,37 @@ def load_guard_closes():
 
 
 def load_wallet():
-    """Posiciones reales. None si la API no responde: no se inventa un plano."""
+    """Posiciones reales y el mark. None si la API no responde: no se inventa un plano."""
     from seg_guard.levels import DEFAULT_WALLET
     wallet = (os.environ.get("SEG_WALLET") or DEFAULT_WALLET).strip()
     try:
-        positions, _marks = read_account(wallet)
+        positions, marks = read_account(wallet)
     except Exception:
         print("no se pudo leer la wallet; no se abren entradas vivas")
-        return None
-    return positions
+        return None, {}
+    return positions, marks
+
+
+def alert_guard(event):
+    """Mismo webhook y la misma envoltura que el vigilante. No imprime la URL ni códigos."""
+    from seg_guard.watch import post_alert
+    body = {
+        "source": "seg_guard",
+        "type": event.get("type"),
+        "strategy": event.get("strategy"),
+        "coin": event.get("coin"),
+        "side": event.get("side"),
+        "signal_time": event.get("signal_time"),
+        "hour": event.get("hour"),
+        "reason": event.get("reason"),
+        "delay_s": event.get("delay_s"),
+        "dry_run": bool(event.get("dry_run")),
+        "at": event.get("at"),
+    }
+    status = post_alert(body)
+    label = event.get("strategy") or event.get("hour") or ""
+    coin = event.get("coin") or ""
+    print(f"alerta {event.get('type')} {label} {coin} {status}")
 
 
 def load_sz():
@@ -301,7 +324,7 @@ def load_sz():
 def _persist(state, result, cfg, dry, paused):
     fills = (result or {}).get("fills") or []
     logs = (result or {}).get("logs") or []
-    save_outputs(state, fills, logs)
+    save_outputs(state, fills, logs, (result or {}).get("notices"))
     if not result:
         return
     risk = float(cfg.get("capital_usd") or 0) * float(cfg.get("risk_pct") or 0)
@@ -363,7 +386,7 @@ def main():
     migrate_state(state)
     pending = any(p.get("fill_status") == "pendiente" for p in state.get("positions") or [])
     windows = minute_windows(state, now) if pending else {}
-    wallet = load_wallet()
+    wallet, marks = load_wallet()
 
     def work():
         result = run_once(
@@ -382,6 +405,8 @@ def main():
             guard_closes=load_guard_closes(),
             wallet=wallet,
             wallet_known=True,
+            marks=marks,
+            alerter=alert_guard,
         )
         for line in result["logs"]:
             print(line)

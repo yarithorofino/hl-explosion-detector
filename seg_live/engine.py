@@ -29,6 +29,12 @@ from seg_live.spec import (
 from seg_live.state_io import merge_into, migrate_state
 
 FRESH = pd.Timedelta(minutes=55)
+# Una vela de señal que cerró hace más de esto ya no se recupera.
+RECOVER = pd.Timedelta(hours=2)
+# Huecos más viejos que esto no se reexploran: evita reavisar toda la historia.
+LOOKBACK_HOURS = 48
+# R:R mínimo (beneficio / riesgo) para mandar una entrada recuperada.
+RR_MIN = 2.0
 # Tres intentos de 40 s: las dos primeras velas de 1 minuto cubren la ventana.
 FILL_BARS = 2
 
@@ -51,6 +57,7 @@ def empty_state():
         "kill_reset_token": "",
         "dry_archived": [],
         "bars_done": [],
+        "notices": {},
     }
 
 
@@ -136,6 +143,123 @@ def _fresh(signal_time, tf, now):
     return pd.Timedelta(minutes=-2) <= age <= FRESH
 
 
+def signal_close_time(sig):
+    return _stamp(sig["signal_time"]) + pd.Timedelta(hours=BAR_HOURS[sig["tf"]])
+
+
+def iter_close_hours(now, lookback=LOOKBACK_HOURS):
+    """Cierres de 1h, del más antiguo al más reciente, dentro de la ventana."""
+    end = _stamp(bar_key(now))
+    start = end - pd.Timedelta(hours=lookback - 1)
+    t = start
+    while t <= end:
+        yield t
+        t += pd.Timedelta(hours=1)
+
+
+def signals_on_close(frames, close_time, start=None):
+    """Señales cuya vela cierra exactamente en `close_time` (1h, o 4h si toca)."""
+    close_time = _stamp(close_time)
+    found = []
+    for sid, seg, tf, regla, side, filt, ex in PILOT:
+        hours = BAR_HOURS[tf]
+        if int(close_time.hour) % int(hours) != 0:
+            continue
+        for coin in SEGMENTS[seg]:
+            d = (frames.get(coin) or {}).get(tf)
+            if d is None or len(d) < 3:
+                continue
+            closed = d[d.index < close_time]
+            if len(closed) < 3:
+                continue
+            last = _stamp(closed.index[-1])
+            if last + pd.Timedelta(hours=hours) != close_time:
+                continue
+            sig = pending_signal(sid, seg, tf, regla, side, filt, ex, coin, closed, start=start)
+            if sig is None:
+                continue
+            if signal_close_time(sig) != close_time:
+                continue
+            found.append(sig)
+    return found
+
+
+def _market_price(coin, frames, marks):
+    if marks and coin in marks and marks[coin] not in (None, ""):
+        try:
+            px = float(marks[coin])
+        except (TypeError, ValueError):
+            px = 0.0
+        if px > 0:
+            return px
+    h1 = (frames.get(coin) or {}).get("1h")
+    if h1 is not None and len(h1):
+        px = float(h1.c.iloc[-1])
+        if px > 0:
+            return px
+    return None
+
+
+def _planned_entry(sig, frame_df):
+    """Apertura de la vela siguiente a la señal: la misma entrada que a tiempo."""
+    if frame_df is None or not len(frame_df):
+        return None
+    close_t = signal_close_time(sig)
+    later = frame_df[frame_df.index >= close_t]
+    if len(later) and float(later.o.iloc[0]) > 0:
+        return float(later.o.iloc[0])
+    sig_t = _stamp(sig["signal_time"])
+    if sig_t in frame_df.index:
+        return float(frame_df.loc[sig_t].c)
+    return float(frame_df.c.iloc[-1])
+
+
+def late_block_reason(side, planned, atr, exit_rule, market):
+    """None si la entrada recuperada sigue siendo válida al precio actual.
+
+    El stop y el TP son los de la entrada a tiempo. Si el precio ya los cruzó,
+    o el beneficio hasta TP1 no llega al doble del riesgo, no se abre.
+    """
+    lv = levels_from_entry(side, planned, atr, exit_rule)
+    stop, tp = lv["stop"], lv["tp"]
+    if side == 1 and market <= stop:
+        return "stop_cruzado"
+    if side == -1 and market >= stop:
+        return "stop_cruzado"
+    if tp is not None:
+        risk = abs(float(market) - float(stop))
+        reward = (float(tp) - float(market)) * side
+        if risk <= 0 or reward / risk < RR_MIN:
+            return "rr"
+    return None
+
+
+def _paper_already_closed(sig, frames, entry):
+    """True si, entrando a tiempo, la caminata ya habría cerrado antes de ahora."""
+    d = (frames.get(sig["coin"]) or {}).get(sig["tf"])
+    if d is None or entry is None or entry <= 0:
+        return False
+    pos = {
+        "signal_time": _iso(sig["signal_time"]),
+        "entry": float(entry),
+        "atr": sig["atr"],
+        "side": sig["side"],
+        "exit_rule": sig["exit_rule"],
+        "tf": sig["tf"],
+        "segment": sig["segment"],
+        "strategy": sig["strategy"],
+        "coin": sig["coin"],
+        "order_type": "market",
+    }
+    try:
+        result = manage_open(pos, d)
+    except Exception:
+        return False
+    if not result:
+        return False
+    return not result.get("open")
+
+
 def _prune(state):
     sent = state["sent"]
     if len(sent) > 4000:
@@ -143,6 +267,10 @@ def _prune(state):
         state["sent"] = dict(items[-3000:])
     state["closed"] = state.get("closed", [])[-500:]
     state["dry_archived"] = state.get("dry_archived", [])[-200:]
+    notes = state.get("notices") or {}
+    if len(notes) > 4000:
+        items = sorted(notes.items(), key=lambda kv: (kv[1] or {}).get("at", ""))
+        state["notices"] = dict(items[-3000:])
 
 
 def _book(state, position, result, cfg, logs):
@@ -429,6 +557,8 @@ def run_once(
     open_coins=None,
     wallet=None,
     wallet_known=False,
+    marks=None,
+    alerter=None,
 ):
     """Procesa salidas y, si caben, entradas. `sender` hace el POST; en ensayo no se llama.
 
@@ -442,6 +572,7 @@ def run_once(
     logs = []
     payloads = []
     fill_notes = []
+    notices = []
     sz = sz or {}
 
     apply_kill_reset(state, kill_reset, logs)
@@ -589,49 +720,142 @@ def run_once(
 
     occupied = {p["coin"] for p in state["positions"]}
     _merge_saved_claims(state)
+    state.setdefault("notices", {})
     vela = bar_key(now)
-    ya = vela in (state.get("bars_done") or [])
-    if ya:
-        logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
-    signals = [] if (paused or killed or ya) else collect_signals(frames, now, start=start)
-    for sig in signals:
+    current_close = _stamp(vela)
+    done_at_start = []
+    for item in state.get("bars_done") or []:
+        try:
+            done_at_start.append(_stamp(item))
+        except (TypeError, ValueError):
+            continue
+    span_lo = min(done_at_start) if done_at_start else None
+    span_hi = max(done_at_start) if done_at_start else None
+
+    def _mark_hour(key):
+        hechos = list(state.get("bars_done") or [])
+        if key not in hechos:
+            hechos.append(key)
+        state["bars_done"] = hechos[-240:]
+
+    def notice(kind, reason, sig=None, hour=None, delay_s=0):
+        if sig is not None:
+            key = f"aviso:{sig['event_id']}"
+            if key in state["notices"] or sig["event_id"] in state["sent"]:
+                return
+        else:
+            key = f"aviso:{kind}:{hour}"
+            if key in state["notices"]:
+                return
+        state["notices"][key] = {"at": _iso(now), "type": kind, "reason": reason}
+        row = {
+            "source": "seg_guard",
+            "at": _iso(now),
+            "type": kind,
+            "reason": reason,
+            "delay_s": int(delay_s),
+            "dry_run": bool(dry_run),
+        }
+        if sig is not None:
+            row.update({
+                "strategy": sig["strategy"],
+                "coin": sig["coin"],
+                "side": sig["side_name"],
+                "signal_time": _iso(sig["signal_time"]),
+            })
+            logs.append(
+                f"{kind} {sig['strategy']} {sig['coin']} {sig['side_name']} "
+                f"vela={row['signal_time']} motivo={reason} retraso={int(delay_s)}s"
+            )
+        else:
+            row["hour"] = hour
+            logs.append(f"{kind} hora={hour} motivo={reason}")
+        notices.append(row)
+        if alerter is not None:
+            try:
+                alerter(dict(row))
+            except Exception as exc:
+                logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+
+    def consider(sig, *, late):
         eid = sig["event_id"]
         label = f"{sig['strategy']} {sig['coin']}"
         slot = slot_key(sig["strategy"], sig["coin"], sig["signal_time"])
+        delay_s = int((_stamp(now) - signal_close_time(sig)).total_seconds())
+        if delay_s > int(RECOVER.total_seconds()):
+            notice("signal_missed", "retraso", sig, delay_s=delay_s)
+            return
         if (
             eid in state["sent"]
             or slot in state["sent"]
             or any(p["event_id"] == eid for p in state["positions"])
         ):
             logs.append(f"salto {label}: señal ya registrada")
-            continue
+            return
+        if paused or killed:
+            notice("signal_skipped", "pausa" if paused else "kill", sig, delay_s=delay_s)
+            return
         if not dry_run and (wallet_known or open_coins is not None):
             if wallet_known and wallet is None and open_coins is None:
+                notice("signal_skipped", "sin_wallet", sig, delay_s=delay_s)
                 logs.append(f"salto {label}: no se pudo leer la wallet")
-                continue
+                return
             if _wallet_hit(wallet, open_coins, sig["coin"]):
+                notice("signal_skipped", "wallet", sig, delay_s=delay_s)
                 logs.append(f"salto {label}: la wallet ya tiene la moneda")
-                continue
+                return
         if sig["coin"] in occupied:
+            notice("signal_skipped", "ocupada", sig, delay_s=delay_s)
             logs.append(f"salto {label}: ya hay una posición en la moneda")
-            continue
+            return
         if len(state["positions"]) >= cfg["max_positions"]:
+            notice("signal_skipped", "max_positions", sig, delay_s=delay_s)
             logs.append(f"salto {label}: tope de {cfg['max_positions']} posiciones")
-            continue
-        d = frames[sig["coin"]][sig["tf"]]
-        entry, used_close = _reference_entry(sig, d, (forming or {}).get(sig["coin"]))
-        if entry <= 0:
-            logs.append(f"salto {label}: entrada no válida")
-            continue
-        lv = levels_from_entry(sig["side"], entry, sig["atr"], sig["exit_rule"])
+            return
+        d = (frames.get(sig["coin"]) or {}).get(sig["tf"])
+        if d is None or not len(d):
+            notice("signal_skipped", "sin_velas", sig, delay_s=delay_s)
+            logs.append(f"salto {label}: sin velas")
+            return
+        if late:
+            planned = _planned_entry(sig, d)
+            market = _market_price(sig["coin"], frames, marks)
+            if planned is None or planned <= 0 or market is None:
+                notice("signal_skipped", "entrada", sig, delay_s=delay_s)
+                logs.append(f"salto {label}: entrada no válida")
+                return
+            if _paper_already_closed(sig, frames, planned):
+                notice("signal_skipped", "ya_cerrada", sig, delay_s=delay_s)
+                logs.append(f"salto {label}: la salida ya habría ocurrido")
+                return
+            why_late = late_block_reason(sig["side"], planned, sig["atr"], sig["exit_rule"], market)
+            if why_late:
+                notice("signal_skipped", why_late, sig, delay_s=delay_s)
+                logs.append(f"salto {label}: {why_late}")
+                return
+            lv = levels_from_entry(sig["side"], planned, sig["atr"], sig["exit_rule"])
+            send_px = market
+            book_entry = planned
+        else:
+            entry, used_close = _reference_entry(sig, d, (forming or {}).get(sig["coin"]))
+            if entry <= 0:
+                notice("signal_skipped", "entrada", sig, delay_s=delay_s)
+                logs.append(f"salto {label}: entrada no válida")
+                return
+            lv = levels_from_entry(sig["side"], entry, sig["atr"], sig["exit_rule"])
+            send_px = entry
+            book_entry = entry
+            if used_close:
+                logs.append(f"entrada por cierre de señal {label}: la API aún no traía la apertura")
         meta = sz.get(sig["coin"]) or {}
-        stop_frac = abs(lv["entry"] - lv["stop"]) / lv["entry"] if lv["entry"] else 0
+        stop_frac = abs(send_px - lv["stop"]) / send_px if send_px else 0
         lev = isolated_leverage(stop_frac, meta.get("maxLeverage"), cfg["max_leverage"])
         if lev is None:
+            notice("signal_skipped", "apalancamiento", sig, delay_s=delay_s)
             logs.append(f"salto {label}: la liquidación quedaría antes del stop")
-            continue
+            return
         sized, why = size_position(
-            lv["entry"],
+            send_px,
             lv["stop"],
             risk_usd=cfg["risk_usd"],
             capital_usd=cfg["capital_usd"],
@@ -641,25 +865,26 @@ def run_once(
             coin_max_leverage=lev,
         )
         if sized is None:
+            reason = "nocional" if why and "nocional" in why else "tamano"
+            notice("signal_skipped", reason, sig, delay_s=delay_s)
             logs.append(f"salto {label}: no se puede dimensionar ({why})")
-            continue
+            return
         if sized["capped"]:
             logs.append(
                 f"tamaño recortado {label}: apalancamiento tope {sized['leverage_cap']:.0f}x, "
                 f"riesgo {sized['risk_usd']:.2f} USDC"
             )
-        if used_close:
-            logs.append(f"entrada por cierre de señal {label}: la API aún no traía la apertura")
         execution = _execution(cfg, sig["strategy"])
         code = _code(codes, sig["coin"], _kind(sig["side"], "enter"))
         if not dry_run and not code:
+            notice("signal_skipped", "sin_codigo", sig, delay_s=delay_s)
             logs.append(f"salto {label}: falta el código de acción en WT_ACTION_CODES")
-            continue
-        body, notes = entry_payload(
+            return
+        body, notes_wh = entry_payload(
             code or "DRY",
             side=sig["side"],
             size=sized["size"],
-            entry=lv["entry"],
+            entry=send_px,
             stop=lv["stop"],
             tp=lv["tp"],
             atr=sig["atr"],
@@ -669,12 +894,13 @@ def run_once(
             leverage=lev,
         )
         apply_pair(body, sig["coin"], cfg)
-        for note in notes:
+        for note in notes_wh:
             logs.append(f"aviso webhook {label}: {note}")
         sent_how = deliver("entry", eid, body, sig["coin"], slot=slot)
         if not sent_how:
-            continue
-        close_t = _stamp(sig["signal_time"]) + pd.Timedelta(hours=BAR_HOURS[sig["tf"]])
+            notice("signal_skipped", "envio", sig, delay_s=delay_s)
+            return
+        close_t = signal_close_time(sig)
         pos = {
             "event_id": eid,
             "strategy": sig["strategy"],
@@ -686,7 +912,7 @@ def run_once(
             "side_name": sig["side_name"],
             "signal_time": _iso(sig["signal_time"]),
             "entry_time": _iso(close_t),
-            "entry": lv["entry"],
+            "entry": book_entry,
             "stop": lv["stop"],
             "tp": lv["tp"],
             "atr": sig["atr"],
@@ -698,6 +924,8 @@ def run_once(
             "after_max_attempts": execution["after_max_attempts"],
             "chase": execution["max_chase_distance"],
             "signal_close": float(d.c.iloc[-1]),
+            "send_price": send_px,
+            "recovered": bool(late),
             "dry_run": bool(dry_run),
             "fill_status": (
                 ("mercado" if execution["order_type"] == "market" else "pendiente")
@@ -709,17 +937,45 @@ def run_once(
         occupied.add(sig["coin"])
         modo = "mercado" if execution["order_type"] == "market" else "post-only"
         tp_txt = "—" if lv["tp"] is None else f"{lv['tp']:.8g}"
+        origen = "recuperada" if late else "a tiempo"
         logs.append(
-            f"entrada {label} {sig['side_name']} {modo} tamaño={sized['size']} "
-            f"entrada={lv['entry']:.8g} stop={lv['stop']:.8g} tp={tp_txt} "
+            f"entrada {label} {sig['side_name']} {modo} {origen} tamaño={sized['size']} "
+            f"envio={send_px:.8g} entrada={book_entry:.8g} stop={lv['stop']:.8g} tp={tp_txt} "
             f"riesgo={sized['risk_usd']:.2f}"
         )
 
-    if not ya:
-        hechos = list(state.get("bars_done") or [])
-        if vela not in hechos:
-            hechos.append(vela)
-        state["bars_done"] = hechos[-240:]
+    for close_t in iter_close_hours(now):
+        key = _iso(close_t)
+        age = _stamp(now) - close_t
+        if key in (state.get("bars_done") or []):
+            if key == vela:
+                logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
+            continue
+        _merge_saved_claims(state)
+        if key in (state.get("bars_done") or []):
+            if key == vela:
+                logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
+            continue
+        if age > RECOVER:
+            if span_lo is not None and span_lo <= close_t <= max(span_hi, current_close):
+                notice("hour_gap", "hueco", hour=key, delay_s=int(age.total_seconds()))
+            for sig in signals_on_close(frames, close_t, start=start):
+                notice(
+                    "signal_missed",
+                    "retraso",
+                    sig,
+                    delay_s=int((_stamp(now) - signal_close_time(sig)).total_seconds()),
+                )
+            _mark_hour(key)
+            continue
+        if key == vela:
+            for sig in collect_signals(frames, now, start=start):
+                consider(sig, late=False)
+        else:
+            for sig in signals_on_close(frames, close_t, start=start):
+                consider(sig, late=True)
+        _mark_hour(key)
+
     if state.get("kill_latched"):
         logs.append("estado: KILL SWITCH ACTIVO")
     dd = drawdown_r(state, cfg)
@@ -731,7 +987,7 @@ def run_once(
         f"dry_run={'sí' if dry_run else 'no'} pausa={'sí' if paused else 'no'}"
     )
     _prune(state)
-    return {"logs": logs, "payloads": payloads, "fills": fill_notes, "state": state}
+    return {"logs": logs, "payloads": payloads, "fills": fill_notes, "notices": notices, "state": state}
 
 
 def parse_now(value=None):

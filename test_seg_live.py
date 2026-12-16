@@ -14,10 +14,12 @@ import pandas as pd
 from seg_live.book import frame, levels_from_entry, manage_open, pending_signal, r_multiple, side_costs, simulate
 from seg_live.engine import (
     _book,
+    _iso,
     apply_kill_reset,
     drawdown_r,
     empty_state,
     ensure_kill,
+    late_block_reason,
     run_once,
 )
 from seg_live.run import call_and_persist
@@ -889,6 +891,88 @@ class RiskAndStateTests(unittest.TestCase):
         self.assertEqual(len(kept["state"]["positions"]), 1)
         self.assertEqual(kept["state"]["realized_usd"], 0)
         self.assertTrue(any("no se da por cerrada" in line for line in kept["logs"]))
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 14, 15, 10, tzinfo=timezone.utc)
+        self.sig_time = pd.Timestamp("2026-12-14 13:00", tz="UTC")
+        idx = pd.DatetimeIndex([self.sig_time], tz="UTC")
+        self.frame = pd.DataFrame(
+            {"o": [100.0], "h": [100.0], "l": [100.0], "c": [100.0], "v": [1.0]},
+            index=idx,
+        )
+        self.sig = _signal("BTC", "MAJ_RV2_SHORT", self.sig_time, tf="1h")
+        self.sig["exit_rule"] = "X2"
+        self.sig["atr"] = 1.0
+        self.sig["ksl"] = 2.0
+        self.sig["tpx"] = 4.0
+        self.close = "2026-12-14T14:00:00Z"
+
+    def _run(self, sigs_at, **kw):
+        alerts = kw.pop("alerts", None)
+        def fake(frames, close_time, start=None):
+            return list(sigs_at.get(_iso(close_time), []))
+        state = kw.pop("state", None) or empty_state()
+        with patch("seg_live.engine.signals_on_close", side_effect=fake):
+            result = run_once(
+                frames={"BTC": {"1h": self.frame}},
+                forming=None,
+                now=self.now,
+                state=state,
+                dry_run=True,
+                sz={"BTC": {"szDecimals": 5, "maxLeverage": 40}},
+                marks=kw.get("marks", {"BTC": 100.0}),
+                alerter=None if alerts is None else alerts.append,
+                config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+            )
+        return result
+
+    def test_recovers_a_bar_from_one_hour_ago_at_the_market(self):
+        result = self._run({self.close: [self.sig]})
+        self.assertEqual(len(result["payloads"]), 1)
+        self.assertEqual(result["payloads"][0]["kind"], "entry")
+        self.assertTrue(result["state"]["positions"][0]["recovered"])
+        self.assertAlmostEqual(result["state"]["positions"][0]["send_price"], 100.0)
+        self.assertTrue(any("recuperada" in line for line in result["logs"]))
+
+    def test_discards_a_signal_older_than_two_hours(self):
+        old = "2026-12-14T12:00:00Z"
+        sig = dict(self.sig)
+        sig["signal_time"] = pd.Timestamp("2026-12-14 11:00", tz="UTC")
+        sig["event_id"] = "seg_v1:MAJ_RV2_SHORT:BTC:old"
+        alerts = []
+        result = self._run({old: [sig]}, alerts=alerts)
+        self.assertEqual(result["payloads"], [])
+        self.assertTrue(any(n["type"] == "signal_missed" and n["reason"] == "retraso" for n in result["notices"]))
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["source"], "seg_guard")
+        self.assertEqual(alerts[0]["type"], "signal_missed")
+        self.assertTrue(alerts[0]["dry_run"])
+
+    def test_discards_when_the_stop_is_already_crossed(self):
+        alerts = []
+        result = self._run({self.close: [self.sig]}, marks={"BTC": 103.0}, alerts=alerts)
+        self.assertEqual(result["payloads"], [])
+        self.assertTrue(any(n["reason"] == "stop_cruzado" for n in result["notices"]))
+        self.assertEqual(len(alerts), 1)
+        again = self._run(
+            {self.close: [self.sig]}, marks={"BTC": 103.0}, alerts=alerts, state=result["state"],
+        )
+        self.assertEqual(again["payloads"], [])
+        self.assertEqual(len(alerts), 1)
+
+    def test_two_passes_do_not_send_the_recovered_entry_twice(self):
+        first = self._run({self.close: [self.sig]})
+        second = self._run({self.close: [self.sig]}, state=first["state"])
+        self.assertEqual(len(first["payloads"]), 1)
+        self.assertEqual(second["payloads"], [])
+        self.assertEqual(len(second["state"]["positions"]), 1)
+
+    def test_rr_below_two_is_a_skip(self):
+        self.assertEqual(late_block_reason(-1, 100.0, 1.0, "X2", 99.0), "rr")
+        self.assertIsNone(late_block_reason(-1, 100.0, 1.0, "X2", 100.0))
+        self.assertEqual(late_block_reason(-1, 100.0, 1.0, "X2", 102.0), "stop_cruzado")
 
 
 if __name__ == "__main__":

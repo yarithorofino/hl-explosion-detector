@@ -64,6 +64,8 @@ def migrate_state(state):
     state.setdefault("dry_realized_r", 0.0)
     state["kill_latched"] = bool(state.get("kill_latched"))
     state.setdefault("kill_reset_token", "")
+    if not isinstance(state.get("notices"), dict):
+        state["notices"] = {}
     return state
 
 
@@ -79,6 +81,10 @@ def merge_into(state, disk):
         if item not in done:
             done.append(item)
     state["bars_done"] = done[-240:]
+    notices = dict(state.get("notices") or {})
+    for key, value in (disk.get("notices") or {}).items():
+        notices.setdefault(key, value)
+    state["notices"] = notices
     ids = {p.get("event_id") for p in state.get("positions") or []}
     for pos in disk.get("positions") or []:
         if not isinstance(pos, dict):
@@ -113,6 +119,9 @@ def merge_live(local, remote):
     out = dict(local)
     out["sent"] = sent
     out["bars_done"] = bars[-240:]
+    notices = dict(remote.get("notices") or {})
+    notices.update(local.get("notices") or {})
+    out["notices"] = notices
     out["positions"] = kept
     out["closed"] = list(closed.values())[-500:]
     if closed:

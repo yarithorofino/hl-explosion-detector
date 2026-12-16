@@ -55,5 +55,7 @@ jobs:
           WT_WEBHOOK_URLS: ${{ secrets.WT_WEBHOOK_URLS }}
           WT_ACTION_CODES: ${{ secrets.WT_ACTION_CODES }}
           SEG_NOTIFY_URL: ${{ secrets.SEG_NOTIFY_URL }}
+          COPYHL_WEBHOOK_TOKEN: ${{ secrets.COPYHL_WEBHOOK_TOKEN }}
+          COPY_HL_WEBHOOK_URL: https://api2.cursor.sh/automations/webhook/185887d6-10e3-5465-ab83-83cdfe261a8c
           PYTHONUNBUFFERED: "1"
         run: bash scripts/seg_live_run.sh
