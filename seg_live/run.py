@@ -25,14 +25,15 @@ from seg_live.spec import all_coins
 from seg_live.urls import webhook_url
 from seg_live.market_cache import (
     CANDLE_WIDTH,
-    FUND_LOOKBACK_HOURS,
     FUND_OVERLAP_HOURS,
     FUND_WIDTH,
     MAX_CANDLE_HOLE_MS,
     MAX_FUND_HOLE_MS,
     OVERLAP_HOURS,
     coin_rows,
+    drop_open_rows,
     empty_cache,
+    has_close_at_floor,
     plan_start,
     put_coin,
     read_cache,
@@ -209,6 +210,9 @@ def _error_publico(exc):
 
 
 def _cache_path():
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if base:
+        return Path(base) / "market.json"
     return BASE / "market.json"
 
 
@@ -236,7 +240,8 @@ def build_market(now, cache=None, persist=None):
         now_ts = now_ts.tz_localize("UTC")
     start_ms = int((START - pd.Timedelta(hours=WARMUP_HOURS)).timestamp() * 1000)
     end_ms = int(now_ts.timestamp() * 1000)
-    fund_full = int((now_ts - pd.Timedelta(hours=FUND_LOOKBACK_HOURS)).timestamp() * 1000)
+    fund_full = int((START - pd.Timedelta(days=45)).timestamp() * 1000)
+    now_ms = end_ms
     need = needed_tfs()
     need_fund = "MID_FUND_SHORT" in {row[0] for row in PILOT}
     store = cache if cache is not None else read_cache(_cache_path())
@@ -255,12 +260,21 @@ def build_market(now, cache=None, persist=None):
                     width=CANDLE_WIDTH, max_hole_ms=MAX_CANDLE_HOLE_MS,
                     overlap_ms=OVERLAP_HOURS * 3_600_000,
                 )
-                raw = hl.candles(coin, "1h", fetch_ms, end_ms + 3_600_000)
-                fresh = _df_to_rows(raw)
+                raw = hl.candles(coin, "1h", fetch_ms, end_ms + 3_600_000, now_ms=now_ms)
+                fresh = drop_open_rows(_df_to_rows(raw), now_ms)
                 rows = merge_rows(cached, fresh, CANDLE_WIDTH) if incremental else fresh
+                rows = drop_open_rows(rows, now_ms)
                 if not series_ok(rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS):
-                    raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000)
-                    rows = _df_to_rows(raw)
+                    raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000, now_ms=now_ms)
+                    rows = drop_open_rows(_df_to_rows(raw), now_ms)
+                if (
+                    not rows
+                    or not has_close_at_floor(rows, now_ms)
+                    or not series_ok(rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS)
+                ):
+                    errors.append(f"{coin}: sin la vela que acaba de cerrar")
+                    failed.append(coin)
+                    continue
                 closed, open_px = hl.split_closed(_rows_to_df(rows), now_ts, "1h")
                 if closed is None or len(closed) < 1500:
                     errors.append(f"{coin}: sin velas suficientes")

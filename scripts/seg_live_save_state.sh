@@ -85,6 +85,9 @@ build_commit() {
   index=$(mktemp)
   export GIT_INDEX_FILE="$index"
   git read-tree "$parent"
+  # La caché de velas no vive en detector-state: cada fetch de esa rama
+  # la bajaría también el vigilante y copy_hl.
+  git rm --cached --ignore-unmatch seg_live/market.json >/dev/null 2>&1 || true
   add_one() {
     local rel="$1"
     local file="$2"
@@ -96,7 +99,6 @@ build_commit() {
   add_one state.json "$BASE/state.json"
   add_one fills.jsonl "$BASE/fills.jsonl"
   add_one events.jsonl "$BASE/events.jsonl"
-  add_one market.json "$BASE/market.json"
   local tree commit
   tree=$(git write-tree)
   unset GIT_INDEX_FILE
@@ -131,13 +133,6 @@ import sys
 from seg_live.state_io import merge_state_file
 merge_state_file(sys.argv[1], sys.argv[2], "seg_live/state.json")
 PY
-  if [[ -f "$BASE/market.json" ]]; then
-    python3 - "$BASE/market.json" "$parent" <<'PY'
-import sys
-from seg_live.market_cache import merge_market_file
-merge_market_file(sys.argv[1], sys.argv[2])
-PY
-  fi
   commit=$(build_commit "$parent")
   ajeno=$(git diff-tree --name-only -r "$parent" "$commit" | grep -v '^seg_live/' || true)
   if [[ -n "$ajeno" ]]; then

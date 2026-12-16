@@ -110,6 +110,9 @@ def pick_claim(remote, local, sent, now=None):
         return local
     if local.get("posted") and not remote.get("posted"):
         return local
+    # Un 400 dejó el claim sin posted. El reintento local tiene que poder pisarlo.
+    if remote.get("failed") and not remote.get("posted") and local and not local.get("failed"):
+        return local
     if remote.get("posted"):
         return remote
     now = now or datetime.now(timezone.utc)
@@ -133,18 +136,71 @@ def merge_claim_maps(remote_map, local_map, sent, now=None):
     return out
 
 
-def _merge_coin_gaps(remote, local):
-    """Une las monedas que no se pudieron leer. No se borra una lista con el vacío."""
+# Una hora resuelta se conserva un poco más que la ventana de recuperación,
+# para que un merge no vuelva a abrir un hueco ya cerrado.
+GAP_KEEP = timedelta(hours=2, minutes=30)
+
+
+def _gap_record(value):
+    """Lista antigua o el registro {open, done, gen}."""
+    if isinstance(value, list):
+        return {"open": [c for c in value if c], "done": [], "gen": ""}
+    if isinstance(value, dict):
+        return {
+            "open": [c for c in (value.get("open") or []) if c],
+            "done": [c for c in (value.get("done") or []) if c],
+            "gen": str(value.get("gen") or ""),
+        }
+    return {"open": [], "done": [], "gen": ""}
+
+
+def _gap_keep(hour, now):
+    text = str(hour).replace("Z", "+00:00")
+    try:
+        at = datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return now - at.astimezone(timezone.utc) <= GAP_KEEP
+
+
+def _merge_coin_gaps(remote, local, now=None):
+    """La pasada que tocó la hora manda. Una moneda en `done` no vuelve a `open`."""
+    remote = remote if isinstance(remote, dict) else {}
+    local = local if isinstance(local, dict) else {}
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
     out = {}
-    for src in (remote or {}, local or {}):
-        if not isinstance(src, dict):
-            continue
-        for hour, coins in src.items():
-            cur = out.setdefault(str(hour), [])
-            for coin in coins or []:
-                if coin not in cur:
-                    cur.append(coin)
-    return {hour: coins for hour, coins in out.items() if coins}
+    for hour in set(remote) | set(local):
+        loc = _gap_record(local[hour]) if hour in local else None
+        rem = _gap_record(remote[hour]) if hour in remote else None
+        if loc and rem and loc["gen"] and loc["gen"] >= rem["gen"]:
+            chosen = loc
+        elif loc and rem and rem["gen"] and rem["gen"] > loc["gen"]:
+            chosen = rem
+        elif loc and rem:
+            done = []
+            for coin in list(rem["done"]) + list(loc["done"]):
+                if coin not in done:
+                    done.append(coin)
+            opened = []
+            for coin in list(rem["open"]) + list(loc["open"]):
+                if coin not in done and coin not in opened:
+                    opened.append(coin)
+            chosen = {"open": opened, "done": done, "gen": loc["gen"] or rem["gen"]}
+        else:
+            chosen = loc or rem
+        chosen = {
+            "open": [c for c in chosen["open"] if c not in chosen["done"]],
+            "done": list(chosen["done"]),
+            "gen": chosen["gen"],
+        }
+        if chosen["open"] or chosen["done"]:
+            if _gap_keep(hour, now):
+                out[str(hour)] = chosen
+    return out
 
 
 def merge_into(state, disk):

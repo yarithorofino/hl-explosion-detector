@@ -12,9 +12,11 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 WEIGHT_PER_MINUTE = 1200
-# Se conserva el nombre: el tope del motor es el de la IP, no un 60 % que
-# dejaba a fundingHistory fuera y aun así no cabía en un minuto.
-CANDLE_BUDGET = WEIGHT_PER_MINUTE
+# El vigilante gasta unos 44 por minuto en la misma IP. El motor se queda
+# en el 70 % para que los dos juntos no lleguen a 1200.
+ENGINE_SHARE = 0.7
+CANDLE_BUDGET = int(WEIGHT_PER_MINUTE * ENGINE_SHARE)  # 840
+GUARD_WEIGHT_PER_MINUTE = 44
 PAGE_CANDLES = 3000
 HOUR_MS = 3_600_000
 WEIGHT_LIGHT = frozenset({

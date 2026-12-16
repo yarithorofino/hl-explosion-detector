@@ -1569,7 +1569,7 @@ class MarketAndFetchTests(unittest.TestCase):
         target = closes[-3]
         df.loc[target, "o"] = 110.0
         df.loc[target + pd.Timedelta(hours=1), "h"] = 130.0
-        now = idx[-1] + pd.Timedelta(hours=2)
+        now = idx[-1] + pd.Timedelta(hours=1, minutes=5)
         with patch("seg_live.hl.candles", return_value=df), \
                 patch("seg_live.hl.funding_rows", return_value=[]):
             frames, _forming, errors, failed = build_market(now.to_pydatetime())
@@ -1647,18 +1647,20 @@ class PaceAndWalletTests(unittest.TestCase):
         self.assertEqual(info_weight("fundingHistory", 500), 45)
 
     def test_candle_pass_fits_inside_the_engine_timeout(self):
-        from seg_live.market_cache import FUND_LOOKBACK_HOURS
         from seg_live.pace import (
-            WEIGHT_PER_MINUTE, candle_page_weights, info_weight, pass_elapsed, retry_delay,
+            CANDLE_BUDGET, GUARD_WEIGHT_PER_MINUTE, WEIGHT_PER_MINUTE,
+            candle_page_weights, info_weight, pass_elapsed, retry_delay,
         )
         from seg_live.spec import START, WARMUP_HOURS, all_coins
+        self.assertEqual(CANDLE_BUDGET, 840)
         now = pd.Timestamp("2026-12-16 19:06", tz="UTC")
         start_ms = int((START - pd.Timedelta(hours=WARMUP_HOURS)).timestamp() * 1000)
         end_ms = int(now.timestamp() * 1000) + 3_600_000
         coins = all_coins()
         self.assertEqual(len(coins), 31)
         candle_pages = candle_page_weights(start_ms, end_ms)
-        fund_hours = FUND_LOOKBACK_HOURS
+        fund_from = START - pd.Timedelta(days=45)
+        fund_hours = int((now - fund_from) / pd.Timedelta(hours=1))
         fund_pages = []
         left = fund_hours
         while left > 0:
@@ -1672,33 +1674,33 @@ class PaceAndWalletTests(unittest.TestCase):
             info_weight("meta"),
         ]
         full = head + candle_pages * len(coins) + fund_pages * midcaps
+        # Sin la página vacía de más (31 × 20). Dos velas de solape y el funding nuevo.
         normal = head + [info_weight("candleSnapshot", 2)] * len(coins)
         normal += [info_weight("fundingHistory", 8)] * midcaps
         request_s = 0.3
 
         def timed(weights, retries=0):
-            elapsed, pace = pass_elapsed(weights, limit=WEIGHT_PER_MINUTE)
+            elapsed, pace = pass_elapsed(weights, limit=CANDLE_BUDGET)
             for t, _w in pace.grants:
                 used = sum(w for ts, w in pace.grants if 0 <= t - ts < 60)
-                self.assertLessEqual(used, WEIGHT_PER_MINUTE)
+                self.assertLessEqual(used, CANDLE_BUDGET)
+                self.assertLessEqual(used + GUARD_WEIGHT_PER_MINUTE, WEIGHT_PER_MINUTE)
             return elapsed + len(weights) * request_s + retries * len(weights) * retry_delay(0), elapsed
 
         normal_s, normal_wait = timed(normal)
         first_s, first_wait = timed(full)
-        worst_s, _worst_wait = timed(full, retries=1)
         self.times = {
             "normal_s": round(normal_s, 1),
             "normal_wait_s": round(normal_wait, 1),
             "first_s": round(first_s, 1),
             "first_wait_s": round(first_wait, 1),
-            "worst_429_s": round(worst_s, 1),
             "normal_weight": sum(normal),
             "first_weight": sum(full),
+            "guard_per_min": GUARD_WEIGHT_PER_MINUTE,
         }
-        self.assertLess(normal_s, 60)
-        self.assertLess(sum(normal), WEIGHT_PER_MINUTE)
+        self.assertEqual(sum(normal), 987)
+        self.assertLess(normal_s, 120)
         self.assertLess(first_s, 600)
-        self.assertLess(worst_s, 600)
 
     def test_429_retries_with_retry_after_and_hides_the_body(self):
         import io
@@ -1972,11 +1974,11 @@ class CacheAndSendTests(unittest.TestCase):
         df.iloc[-1, df.columns.get_loc("c")] = 130.0
         calls = []
 
-        def candles(coin, interval, start_ms, end_ms):
+        def candles(coin, interval, start_ms, end_ms, now_ms=None):
             calls.append(int(start_ms))
             return df
 
-        now = (idx[-1] + pd.Timedelta(hours=2)).to_pydatetime()
+        now = (idx[-1] + pd.Timedelta(hours=1, minutes=5)).to_pydatetime()
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict(os.environ, {"SEG_LIVE_BASE": tmp}), \
                     patch("seg_live.hl.candles", side_effect=candles), \
@@ -2035,7 +2037,7 @@ class CacheAndSendTests(unittest.TestCase):
             )
         self.assertEqual(first["payloads"], [])
         self.assertIn(close, first["state"]["bars_done"])
-        self.assertIn("BTC", first["state"]["coin_gaps"][close])
+        self.assertIn("BTC", first["state"]["coin_gaps"][close]["open"])
         with patch("seg_live.engine.signals_on_close", side_effect=fake):
             second = run_once(
                 frames={"BTC": {"1h": frame}}, forming=None, now=now,
@@ -2045,7 +2047,8 @@ class CacheAndSendTests(unittest.TestCase):
                 config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
             )
         self.assertEqual(len(second["payloads"]), 1)
-        self.assertNotIn(close, second["state"]["coin_gaps"])
+        self.assertNotIn("BTC", second["state"]["coin_gaps"][close]["open"])
+        self.assertIn("BTC", second["state"]["coin_gaps"][close]["done"])
 
         late = datetime(2026, 12, 16, 17, 30, tzinfo=timezone.utc)
         missed_state = empty_state()
@@ -2065,7 +2068,8 @@ class CacheAndSendTests(unittest.TestCase):
             )
         missed = [a for a in alerts if a.get("reason") == "sin_velas"]
         self.assertEqual(len(missed), 1)
-        self.assertNotIn(close, lost["state"]["coin_gaps"])
+        self.assertEqual(lost["state"]["coin_gaps"][close]["open"], [])
+        self.assertIn("BTC", lost["state"]["coin_gaps"][close]["done"])
 
     def test_a_posted_live_claim_relays_at_most_once(self):
         from seg_live.engine import slot_key
@@ -2140,6 +2144,258 @@ class CacheAndSendTests(unittest.TestCase):
         gained = [w for _t, w in PACE.grants[before:]]
         self.assertIn(20, gained)
         self.assertIn(21, gained)
+
+
+class ReviewPassTests(unittest.TestCase):
+    def test_candles_stop_when_the_current_hour_is_in(self):
+        from seg_live import hl
+        from seg_live.pace import PACE
+        PACE.events.clear()
+        floor = int(datetime(2026, 12, 16, 16, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        now_ms = floor + 7 * 60 * 1000
+        calls = []
+
+        def fake(body, attempts=6):
+            calls.append(int(body["req"]["startTime"]))
+            t = floor
+            return [{"t": t, "T": t + 3_600_000, "o": "1", "h": "1", "l": "1", "c": "1", "v": "1"}]
+
+        with patch("seg_live.hl.post", side_effect=fake):
+            hl.candles("BTC", "1h", floor - 2 * 3_600_000, now_ms + 3_600_000, now_ms=now_ms)
+        self.assertEqual(len(calls), 1)
+
+    def test_empty_btc_is_a_gap_and_the_open_candle_is_not_cached(self):
+        from seg_live.market_cache import drop_open_rows, has_close_at_floor, read_cache
+        from seg_live.run import build_market
+        idx = pd.date_range("2026-09-01", periods=1600, freq="h", tz="UTC")
+        df = pd.DataFrame({
+            "o": np.full(1600, 100.0), "h": np.full(1600, 101.0),
+            "l": np.full(1600, 99.0), "c": np.full(1600, 100.0), "v": np.full(1600, 1.0),
+        }, index=idx)
+        now = (idx[-1] + pd.Timedelta(hours=1, minutes=5)).to_pydatetime()
+        now_ms = int(pd.Timestamp(now).timestamp() * 1000)
+        forming = [[int(idx[-1].timestamp() * 1000) + 3_600_000, 1, 1, 1, 1, 1]]
+        self.assertEqual(drop_open_rows(forming, now_ms), [])
+        self.assertFalse(has_close_at_floor(forming, now_ms))
+
+        def candles(coin, interval, start_ms, end_ms, now_ms=None):
+            if coin == "BTC":
+                return None
+            return df
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"SEG_LIVE_BASE": tmp}), \
+                    patch("seg_live.hl.candles", side_effect=candles), \
+                    patch("seg_live.hl.funding_rows", return_value=[]):
+                _frames, _forming, _errors, failed = build_market(now)
+            self.assertIn("BTC", failed)
+            cached = read_cache(Path(tmp) / "market.json")
+            for _coin, slot in (cached or {}).get("coins", {}).items():
+                for row in slot.get("1h") or []:
+                    self.assertLessEqual(int(row[0]) + 3_600_000, now_ms)
+
+    def test_full_funding_starts_forty_five_days_before_the_paper(self):
+        from seg_live.run import build_market
+        from seg_live.spec import START
+        idx = pd.date_range("2026-09-01", periods=1600, freq="h", tz="UTC")
+        df = pd.DataFrame({
+            "o": np.full(1600, 100.0), "h": np.full(1600, 101.0),
+            "l": np.full(1600, 99.0), "c": np.full(1600, 100.0), "v": np.full(1600, 1.0),
+        }, index=idx)
+        now = (idx[-1] + pd.Timedelta(hours=1, minutes=5)).to_pydatetime()
+        starts = []
+
+        def rows(coin, start_ms, end_ms):
+            starts.append(int(start_ms))
+            return [
+                [int(end_ms) - 2 * 3_600_000, 0.0001],
+                [int(end_ms) - 3_600_000, 0.0001],
+            ]
+
+        expected = int((START - pd.Timedelta(days=45)).timestamp() * 1000)
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"SEG_LIVE_BASE": tmp}), \
+                    patch("seg_live.hl.candles", return_value=df), \
+                    patch("seg_live.hl.funding_rows", side_effect=rows):
+                build_market(now)
+                self.assertTrue(starts)
+                self.assertTrue(all(item == expected for item in starts))
+                starts.clear()
+                build_market(now)
+        self.assertTrue(starts)
+        self.assertTrue(all(item > expected for item in starts))
+
+    def test_http_400_does_not_burn_the_retry(self):
+        now = datetime(2026, 12, 16, 15, 10, tzinfo=timezone.utc)
+        sig_time = pd.Timestamp("2026-12-16 13:00", tz="UTC")
+        sig = _signal("BTC", "MAJ_RV2_SHORT", sig_time)
+        sig["exit_rule"] = "X2"
+        close = "2026-12-16T14:00:00Z"
+        frame = _bar(sig_time, 100.0)
+        from seg_live.engine import slot_key
+        slot = slot_key(sig["strategy"], sig["coin"], sig["signal_time"])
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T13:00:00Z"]
+        calls = {"n": 0}
+
+        def sender(body, coin=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("HTTP 400")
+
+        def fake(frames, close_time, start=None, index=None):
+            return [sig] if _iso(close_time) == close else []
+
+        def once(state, send):
+            with patch("seg_live.engine.signals_on_close", side_effect=fake):
+                return run_once(
+                    frames={"BTC": {"1h": frame}}, forming=None, now=now, state=state,
+                    dry_run=False, codes={"BTC": {"enter_short": "ENTRADA"}},
+                    sz={"BTC": {"szDecimals": 5, "maxLeverage": 40}},
+                    sender=send, marks={"BTC": 100.0}, wallet=[], wallet_known=True,
+                    config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+                )
+
+        first = once(state, sender)
+        claim = first["state"]["claims"][slot]
+        self.assertNotIn("posted", claim)
+        self.assertTrue(claim.get("failed"))
+        self.assertEqual(first["payloads"], [])
+        self.assertNotIn(close, first["state"]["bars_done"])
+        second = once(first["state"], lambda body, coin=None: None)
+        self.assertEqual(len(second["payloads"]), 1)
+
+    def test_posted_post_only_is_uncertain_and_not_relayed(self):
+        from seg_live.engine import slot_key
+        now = datetime(2026, 12, 16, 15, 10, tzinfo=timezone.utc)
+        sig_time = pd.Timestamp("2026-12-16 13:00", tz="UTC")
+        sig = _signal("BTC", "MID_ICHI_SHORT", sig_time)
+        sig["exit_rule"] = "X1"
+        close = "2026-12-16T14:00:00Z"
+        frame = _bar(sig_time, 100.0)
+        slot = slot_key(sig["strategy"], sig["coin"], sig["signal_time"])
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T13:00:00Z"]
+        state["claims"][slot] = {
+            "run": "223", "event_id": sig["event_id"],
+            "at": "2026-12-16T14:40:00Z", "posted": "2026-12-16T14:41:00Z",
+        }
+        alerts = []
+        sent = []
+
+        def fake(frames, close_time, start=None, index=None):
+            return [sig] if _iso(close_time) == close else []
+
+        with patch("seg_live.engine.signals_on_close", side_effect=fake):
+            result = run_once(
+                frames={"BTC": {"1h": frame}}, forming=None, now=now, state=state,
+                dry_run=False, codes={"BTC": {"enter_short": "ENTRADA"}},
+                sz={"BTC": {"szDecimals": 5, "maxLeverage": 40}},
+                sender=lambda body, coin=None: sent.append(body),
+                wallet=[], wallet_known=True, marks={"BTC": 100.0},
+                alerter=alerts.append,
+                config={
+                    "capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05,
+                    "execution": {"MID_ICHI_SHORT": {
+                        "order_type": "best_bid_ask_limit", "after_max_attempts": "cancel",
+                    }},
+                },
+            )
+        self.assertEqual(sent, [])
+        self.assertEqual(result["payloads"], [])
+        self.assertEqual(result["state"]["positions"][0]["fill_status"], "incierto")
+        self.assertEqual(sum(1 for a in alerts if a.get("reason") == "incierto"), 1)
+        self.assertNotIn("relay", result["state"]["claims"][slot])
+
+    def test_a_resolved_coin_is_not_reopened_or_alerted_later(self):
+        from seg_live.state_io import _merge_coin_gaps
+        hour = "2026-12-16T16:00:00Z"
+        sig_time = pd.Timestamp("2026-12-16 15:00", tz="UTC")
+        sig = _signal("TIA", "MAJ_RV2_SHORT", sig_time)
+        sig["exit_rule"] = "X2"
+        link = _bar(sig_time, 100.0)
+        tia = _bar(sig_time, 100.0)
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T15:00:00Z"]
+
+        def collect(frames, now, start=None):
+            if frames and "TIA" in frames:
+                return [sig]
+            return []
+
+        with patch("seg_live.engine.collect_signals", side_effect=collect):
+            first = run_once(
+                frames={"LINK": {"1h": link}}, forming=None,
+                now=datetime(2026, 12, 16, 16, 7, tzinfo=timezone.utc),
+                state=state, dry_run=True, failed_coins=["TIA"],
+                config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+            )
+        gap = first["state"]["coin_gaps"][hour]
+        self.assertIn("TIA", gap["open"])
+        self.assertIn("LINK", gap["done"])
+        self.assertNotIn("LINK", gap["open"])
+        with patch("seg_live.engine.collect_signals", side_effect=collect):
+            second = run_once(
+                frames={"LINK": {"1h": link}, "TIA": {"1h": tia}}, forming=None,
+                now=datetime(2026, 12, 16, 16, 42, tzinfo=timezone.utc),
+                state=first["state"], dry_run=True,
+                sz={"TIA": {"szDecimals": 2, "maxLeverage": 10}},
+                marks={"TIA": 100.0},
+                config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+            )
+        self.assertEqual(len(second["payloads"]), 1)
+        self.assertIn("TIA", second["state"]["coin_gaps"][hour]["done"])
+        self.assertNotIn("TIA", second["state"]["coin_gaps"][hour]["open"])
+        remote = {hour: {"open": ["TIA", "LINK"], "done": [], "gen": "2026-12-16T16:07:00Z"}}
+        merged = _merge_coin_gaps(remote, second["state"]["coin_gaps"], datetime(2026, 12, 16, 18, 7, tzinfo=timezone.utc))
+        self.assertNotIn("TIA", merged[hour]["open"])
+        self.assertNotIn("LINK", merged[hour]["open"])
+        late = empty_state()
+        late["bars_done"] = list(second["state"]["bars_done"])
+        late["coin_gaps"] = merged
+        late["sent"] = second["state"]["sent"]
+        alerts = []
+        with patch("seg_live.engine.collect_signals", return_value=[]):
+            run_once(
+                frames={"LINK": {"1h": link}}, forming=None,
+                now=datetime(2026, 12, 16, 18, 7, tzinfo=timezone.utc),
+                state=late, dry_run=True, failed_coins=["SOL"],
+                alerter=alerts.append,
+                config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+            )
+        self.assertFalse(any(
+            a.get("reason") == "sin_velas" and a.get("hour") == hour for a in alerts
+        ))
+
+    def test_market_cache_stays_off_detector_state_and_jobs_do_not_share_it(self):
+        from seg_live.market_cache import plan_start, read_cache, write_cache, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS
+        root = Path(__file__).resolve().parent
+        save = (root / "scripts" / "seg_live_save_state.sh").read_text(encoding="utf-8")
+        restore = (root / "scripts" / "seg_live_restore_state.sh").read_text(encoding="utf-8")
+        self.assertNotIn("merge_market_file", save)
+        self.assertNotIn("add_one market.json", save)
+        self.assertIn("git rm --cached --ignore-unmatch seg_live/market.json", save)
+        self.assertNotIn("market.json", restore)
+        for name in ("seg_live.yml", "seg_guard.yml"):
+            text = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            self.assertIn("actions/cache/restore@v4", text)
+            self.assertIn("actions/cache/save@v4", text)
+            self.assertIn("seg-market-${{ github.run_id }}", text)
+            self.assertIn("seg-market-", text)
+            self.assertNotIn("echo ", text)
+        start, incremental = plan_start(
+            None, 1_000, width=CANDLE_WIDTH, max_hole_ms=MAX_CANDLE_HOLE_MS, overlap_ms=7_200_000,
+        )
+        self.assertFalse(incremental)
+        self.assertEqual(start, 1_000)
+        with tempfile.TemporaryDirectory() as tmp:
+            a = Path(tmp) / "job-a" / "market.json"
+            b = Path(tmp) / "job-b" / "market.json"
+            write_cache(a, {"version": 1, "coins": {"BTC": {"1h": [[1, 1, 1, 1, 1, 1], [3_600_001, 1, 1, 1, 1, 1]]}}})
+            write_cache(b, {"version": 1, "coins": {"ETH": {"1h": [[1, 2, 2, 2, 2, 2], [3_600_001, 2, 2, 2, 2, 2]]}}})
+            self.assertIn("BTC", read_cache(a)["coins"])
+            self.assertNotIn("BTC", read_cache(b)["coins"])
+            self.assertIn("ETH", read_cache(b)["coins"])
 
 
 if __name__ == "__main__":

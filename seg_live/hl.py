@@ -93,10 +93,17 @@ def meta_map():
     return out
 
 
-def candles(coin, interval, start_ms, end_ms):
-    """Página en tramos cortos. La API, si el tramo pasa de ~5000 velas, se queda con el final."""
+def candles(coin, interval, start_ms, end_ms, now_ms=None):
+    """Página en tramos cortos. La API, si el tramo pasa de ~5000 velas, se queda con el final.
+
+    Si ya llegó la vela de la hora en curso (t >= floor(now)), no pide la
+    página siguiente: esa salía vacía y costaba 20 por moneda.
+    """
     step = {"1m": 60_000, "1h": 3_600_000, "5m": 300_000}[interval]
     span = 3000 * step
+    floor_ms = None
+    if now_ms is not None:
+        floor_ms = (int(now_ms) // step) * step
     rows = []
     t = int(start_ms)
     pages = 0
@@ -109,7 +116,10 @@ def candles(coin, interval, start_ms, end_ms):
         pages += 1
         if part:
             rows.extend(part)
-            nxt = int(part[-1]["t"]) + step
+            last_t = int(part[-1]["t"])
+            if floor_ms is not None and last_t >= floor_ms:
+                break
+            nxt = last_t + step
             t = nxt if nxt > t else end
         else:
             t = end

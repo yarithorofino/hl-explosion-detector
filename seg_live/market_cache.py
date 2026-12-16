@@ -63,6 +63,19 @@ def merge_rows(old, new, width):
     return [by_t[t] for t in sorted(by_t)]
 
 
+def drop_open_rows(rows, now_ms, step_ms=HOUR_MS):
+    """Una vela con t + paso > now todavía se está formando. No entra en la caché."""
+    limit = int(now_ms)
+    return [r for r in rows or [] if int(r[0]) + int(step_ms) <= limit]
+
+
+def has_close_at_floor(rows, now_ms, step_ms=HOUR_MS):
+    """La vela que cierra en floor(now): su apertura es una hora (o un paso) antes."""
+    floor_ms = (int(now_ms) // int(step_ms)) * int(step_ms)
+    need = floor_ms - int(step_ms)
+    return any(int(r[0]) == need for r in rows or [])
+
+
 def trim_rows(rows, keep):
     if keep and len(rows) > keep:
         return rows[-keep:]

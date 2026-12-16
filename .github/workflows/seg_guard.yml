@@ -51,6 +51,14 @@ jobs:
       - name: Instalar pandas
         run: python3 -m pip install --disable-pip-version-check pandas numpy
 
+      - name: Restaurar caché de velas
+        uses: actions/cache/restore@v4
+        with:
+          path: seg_live_state/market.json
+          key: seg-market-${{ github.run_id }}
+          restore-keys: |
+            seg-market-
+
       - name: Turno del vigilante
         env:
           SEG_DRY_RUN: ${{ vars.SEG_DRY_RUN || 'true' }}
@@ -68,3 +76,11 @@ jobs:
           SEG_GUARD_NO_CHAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_seconds > 0 && '1' || '0' }}
           PYTHONUNBUFFERED: "1"
         run: bash scripts/seg_guard_run.sh
+
+      - name: Guardar caché de velas
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: seg_live_state/market.json
+          key: seg-market-${{ github.run_id }}

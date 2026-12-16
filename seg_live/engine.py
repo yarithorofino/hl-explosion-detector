@@ -681,25 +681,40 @@ def claim_entry(state, slot, eid, now, dry_run=False):
     now = _stamp(now)
     run_id = _run_id()
     existing = (state.get("claims") or {}).get(slot)
-    if existing and existing.get("event_id") == eid and existing.get("posted"):
+    failed_take = bool(
+        existing
+        and existing.get("event_id") == eid
+        and existing.get("failed")
+        and not existing.get("posted")
+    )
+    if existing and existing.get("event_id") == eid and existing.get("posted") and not failed_take:
         if existing.get("relay"):
             return "relayed"
         if dry_run:
             return "posted_dry"
         return "posted_open"
     if (
-        existing
+        not failed_take
+        and existing
         and existing.get("event_id") == eid
         and existing.get("run") not in (None, run_id)
         and _claim_fresh(existing, now)
     ):
         return "taken"
-    resume = bool(existing and existing.get("run") == run_id and existing.get("event_id") == eid)
-    steal = bool(
-        existing
+    resume = bool(
+        not failed_take
+        and existing
+        and existing.get("run") == run_id
         and existing.get("event_id") == eid
-        and existing.get("run") not in (None, run_id)
-        and not _claim_fresh(existing, now)
+    )
+    steal = bool(
+        failed_take
+        or (
+            existing
+            and existing.get("event_id") == eid
+            and existing.get("run") not in (None, run_id)
+            and not _claim_fresh(existing, now)
+        )
     )
     base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
     if base and not _take_file(base, slot, run_id, now, resume=resume, steal=steal):
@@ -745,6 +760,23 @@ def mark_claim_flag(state, slot, flag):
         _write_state_atomic(base, state)
         return False
     return True
+
+
+def fail_claim(state, slot):
+    """Un POST que no llegó (y no es incierto) no puede dejar `posted` en el remoto."""
+    claim = (state.get("claims") or {}).get(slot)
+    if not claim:
+        return False
+    claim.pop("posted", None)
+    claim.pop("relay", None)
+    claim["failed"] = _iso(_wall_now())
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return True
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if not base:
+        return False
+    _write_state_atomic(base, state)
+    return _push_claim(base, slot, claim.get("run") or _run_id()) == "ok"
 
 
 def _take_file(base, slot, run_id, now, resume=False, steal=False):
@@ -1312,11 +1344,14 @@ def run_once(
         if reserved in ("posted_dry", "relayed"):
             book_uncertain = True
         elif reserved == "posted_open":
-            if wallet is None and open_coins is None:
+            if execution.get("order_type") == "best_bid_ask_limit":
+                book_uncertain = True
+                logs.append(f"salto {label}: post-only ya posteada, queda incierta")
+            elif wallet is None and open_coins is None:
                 hold_hour["retry"] = True
                 logs.append(f"salto {label}: ya se posteó y no se lee la wallet; no se reenvía")
                 return
-            if _wallet_hit(wallet, open_coins, sig["coin"]):
+            elif _wallet_hit(wallet, open_coins, sig["coin"]):
                 book_wallet = True
                 logs.append(f"salto {label}: ya se posteó y la wallet tiene la moneda")
             elif not mark_claim_flag(state, slot, "relay"):
@@ -1349,8 +1384,8 @@ def run_once(
         else:
             sent_how = deliver("entry", eid, body, sig["coin"], slot=slot)
             if not sent_how:
+                fail_claim(state, slot)
                 release_claim(slot, (state.get("claims") or {}).get(slot, {}).get("run"))
-                state.get("claims", {}).pop(slot, None)
                 _alert_hold(sig, "envio", delay_s)
                 hold_hour["retry"] = True
                 return
@@ -1410,21 +1445,58 @@ def run_once(
 
     failed = [c for c in (failed_coins or []) if c]
     state.setdefault("coin_gaps", {})
+    pass_gen = _iso(now)
+
+    def _open_of(key):
+        raw = (state.get("coin_gaps") or {}).get(key)
+        if isinstance(raw, list):
+            return list(raw)
+        if isinstance(raw, dict):
+            done = set(raw.get("done") or [])
+            return [c for c in (raw.get("open") or []) if c not in done]
+        return []
+
+    def _rec(key):
+        raw = (state.get("coin_gaps") or {}).get(key)
+        if isinstance(raw, list):
+            rec = {"open": list(raw), "done": [], "gen": ""}
+        elif isinstance(raw, dict):
+            rec = {
+                "open": list(raw.get("open") or []),
+                "done": list(raw.get("done") or []),
+                "gen": str(raw.get("gen") or ""),
+            }
+        else:
+            rec = {"open": [], "done": [], "gen": ""}
+        rec["gen"] = pass_gen
+        rec["open"] = [c for c in rec["open"] if c not in rec["done"]]
+        state["coin_gaps"][key] = rec
+        return rec
+
+    def _mark_done(key, coins):
+        if not coins:
+            return
+        rec = _rec(key)
+        for coin in coins:
+            if coin not in rec["done"]:
+                rec["done"].append(coin)
+            if coin in rec["open"]:
+                rec["open"].remove(coin)
 
     def _note_failed(key):
         if not failed:
             return
-        cur = list(state["coin_gaps"].get(key) or [])
+        rec = _rec(key)
         for coin in failed:
-            if coin not in cur:
-                cur.append(coin)
-        if cur:
-            state["coin_gaps"][key] = cur
+            if coin not in rec["done"] and coin not in rec["open"]:
+                rec["open"].append(coin)
 
-    def _retry_gaps(key, gaps, age, late_hour):
-        """Vuelve a mirar solo las monedas que no se pudieron leer."""
-        still = [c for c in gaps if c in failed or not (frames.get(c))]
-        ready = [c for c in gaps if c not in still]
+    def _retry_gaps(key, age, late_hour):
+        """Vuelve a mirar solo las monedas abiertas. Las de `done` no se tocan."""
+        rec = _rec(key)
+        opened = [c for c in rec["open"] if c not in rec["done"]]
+        still = [c for c in opened if c in failed or not (frames.get(c))]
+        ready = [c for c in opened if c not in still]
         if age > RECOVER:
             if still:
                 notice(
@@ -1434,7 +1506,10 @@ def run_once(
                 logs.append(
                     f"signal_missed hora={key} motivo=sin_velas monedas={','.join(still)}"
                 )
-            state["coin_gaps"].pop(key, None)
+                for coin in still:
+                    if coin not in rec["done"]:
+                        rec["done"].append(coin)
+            rec["open"] = []
             return
         if ready:
             if late_hour:
@@ -1442,18 +1517,16 @@ def run_once(
             else:
                 batch = collect_signals(frames, now, start=start)
             hold_hour["retry"] = False
-            before = False
             for sig in batch:
-                if sig["coin"] in ready:
-                    consider(sig, late=late_hour)
-            if hold_hour["retry"] and not before:
-                for coin in ready:
-                    if coin not in still:
-                        still.append(coin)
-        if still:
-            state["coin_gaps"][key] = still
-        else:
-            state["coin_gaps"].pop(key, None)
+                if sig["coin"] not in ready:
+                    continue
+                consider(sig, late=late_hour)
+                if hold_hour["retry"] and sig["coin"] not in still:
+                    still.append(sig["coin"])
+                    ready = [c for c in ready if c != sig["coin"]]
+            _mark_done(key, ready)
+        rec = state["coin_gaps"][key]
+        rec["open"] = [c for c in still if c not in rec["done"]]
 
     for close_t in iter_close_hours(now):
         key = _iso(close_t)
@@ -1461,20 +1534,20 @@ def run_once(
         if close_t < anchor:
             _mark_hour(key)
             continue
-        gaps = list((state.get("coin_gaps") or {}).get(key) or [])
+        gaps = _open_of(key)
         if key in (state.get("bars_done") or []) and not gaps:
             if key == vela:
                 logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
             continue
         _merge_saved_claims(state)
-        gaps = list((state.get("coin_gaps") or {}).get(key) or [])
+        gaps = _open_of(key)
         if key in (state.get("bars_done") or []) and not gaps:
             if key == vela:
                 logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
             continue
         if key in (state.get("bars_done") or []) and gaps:
             late_hour = key != vela or age > FRESH
-            _retry_gaps(key, gaps, age, late_hour)
+            _retry_gaps(key, age, late_hour)
             continue
         if age > RECOVER:
             sigs = signals_on_close(frames, close_t, start=start, index=sig_index)
@@ -1513,8 +1586,22 @@ def run_once(
             batch = signals_on_close(frames, close_t, start=start, index=sig_index)
         else:
             batch = collect_signals(frames, now, start=start)
+        done_now = set(_rec(key)["done"]) if key in (state.get("coin_gaps") or {}) else set()
+        held = set()
+        evaluated = []
         for sig in batch:
+            if sig["coin"] in done_now or sig["coin"] in held:
+                continue
             consider(sig, late=late_hour)
+            if hold_hour["retry"]:
+                held.add(sig["coin"])
+            else:
+                evaluated.append(sig["coin"])
+        for coin in frames:
+            if coin in failed or coin in held or coin in done_now:
+                continue
+            evaluated.append(coin)
+        _mark_done(key, evaluated)
         _note_failed(key)
         if not hold_hour["retry"]:
             _mark_hour(key)
