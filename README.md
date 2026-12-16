@@ -482,7 +482,7 @@ La fuente `other` publica una URL común, `/bot/other`, y el `code` elige el bot
 En ensayo, cada pasada del motor y cada turno del vigilante imprimen las 31 monedas: `par kPEPE -> KPEPE-USDC códigos=sí` o `códigos=no, faltan ...`. El código en sí no sale.
 
 Para comprobar el campo del par, lanza a mano **Actions → Prueba de par WunderTrading** (no tiene horario).
-Manda solo `exit_long` y `exit_short` de una moneda, por defecto BTC con `pair` y el valor del mapa (`BTC-USDC`).
+Manda solo `exit_long` y `exit_short` de cada moneda. `coin` puede ser una lista (`BTC,AVAX,NEAR,MEME`); el par sale del mapa salvo que pidas una sola moneda con valor explícito.
 Aborta si esa moneda tiene posición. Ignora el ensayo: es un cierre sin posición abierta.
 El registro muestra el HTTP y la respuesta, con el código tapado. En el log del bot se ve si el par cuadra o si WT lo rechaza.
 
