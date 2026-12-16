@@ -45,6 +45,12 @@ def _incident(memory, key):
     return inc
 
 
+def close_backoff(fails):
+    """30 s, 60 s, 120 s… y se queda en 5 minutos."""
+    step = 30 * (2 ** max(0, int(fails) - 1))
+    return min(300, step)
+
+
 def _alert(actions, inc, kind, **fields):
     if kind in inc["alerts"]:
         return
@@ -132,6 +138,9 @@ def step(now, wallet, pilot, memory, marks, *, api_ok=True):
             memory["breach_since"][key] = now
             continue
         if not inc.get("close_sent") and now - started >= BREACH_SECONDS:
+            nxt = inc.get("next_close_at")
+            if nxt is not None and now < float(nxt):
+                continue
             inc["close_sent"] = True
             inc["close_at"] = now
             memory["closes"].append({

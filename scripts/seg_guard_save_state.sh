@@ -116,7 +116,18 @@ for i in 1 2 3 4 5 6; do
     sleep $((i * 2))
     continue
   fi
+  python3 - "$BASE/state.json" "$parent" <<'PY'
+import sys
+from seg_live.state_io import merge_state_file
+merge_state_file(sys.argv[1], sys.argv[2], "seg_guard/state.json")
+PY
   commit=$(build_commit "$parent")
+  ajeno=$(git diff-tree --name-only -r "$parent" "$commit" | grep -v '^seg_guard/' || true)
+  if [[ -n "$ajeno" ]]; then
+    echo "El commit de seg_guard tocaría otra carpeta; no se hace push." >&2
+    echo "$ajeno" >&2
+    exit 1
+  fi
   if git push origin "${commit}:refs/heads/detector-state"; then
     echo "seg_guard guardado en detector-state (${commit})."
     pushed=1

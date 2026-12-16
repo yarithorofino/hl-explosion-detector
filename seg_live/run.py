@@ -275,16 +275,16 @@ def load_guard_closes():
     return closes if isinstance(closes, list) else []
 
 
-def load_open_coins():
-    """Monedas con posición real. None si la API no responde: no se inventa un plano."""
+def load_wallet():
+    """Posiciones reales. None si la API no responde: no se inventa un plano."""
     from seg_guard.levels import DEFAULT_WALLET
     wallet = (os.environ.get("SEG_WALLET") or DEFAULT_WALLET).strip()
     try:
         positions, _marks = read_account(wallet)
     except Exception:
-        print("no se pudo leer la wallet; las salidas no se filtran por la posición real")
+        print("no se pudo leer la wallet; no se abren entradas vivas")
         return None
-    return {p["coin"] for p in positions}
+    return positions
 
 
 def load_sz():
@@ -296,6 +296,51 @@ def load_sz():
         return base
     base.update(live)
     return base
+
+
+def _persist(state, result, cfg, dry, paused):
+    fills = (result or {}).get("fills") or []
+    logs = (result or {}).get("logs") or []
+    save_outputs(state, fills, logs)
+    if not result:
+        return
+    risk = float(cfg.get("capital_usd") or 0) * float(cfg.get("risk_pct") or 0)
+    if "risk_usd" in cfg:
+        risk = float(cfg["risk_usd"])
+    realized = float(state.get("realized_usd") or 0)
+    peak = float(state.get("peak_usd") or 0)
+    summary = {
+        "source": "seg_v1",
+        "dry_run": dry,
+        "paused": paused,
+        "kill": bool(state.get("kill_latched")),
+        "kill_reason": state.get("kill_reason") or "",
+        "open": len(state.get("positions") or []),
+        "payloads": len(result.get("payloads") or []),
+        "dd_pico_r": round((realized - peak) / risk, 4) if risk else 0,
+        "dd_pico_usd": round(realized - peak, 4),
+    }
+    text = json.dumps(summary, ensure_ascii=False, indent=1) + "\n"
+    assert_clean(text, "el resumen")
+    (BASE / "summary.json").write_text(text, encoding="utf-8")
+
+
+def call_and_persist(fn, persist):
+    """Ejecuta `fn` y guarda aunque falle después de un POST. La excepción se relanza."""
+    result = None
+    error = None
+    try:
+        result = fn()
+    except Exception as exc:
+        error = exc
+    try:
+        persist(result)
+    except Exception as exc:
+        if error is None:
+            error = exc
+    if error is not None:
+        raise error
+    return result
 
 
 def main():
@@ -314,36 +359,39 @@ def main():
     for err in errors:
         print(err)
     state = load_state()
+    from seg_live.state_io import migrate_state
+    migrate_state(state)
     pending = any(p.get("fill_status") == "pendiente" for p in state.get("positions") or [])
     windows = minute_windows(state, now) if pending else {}
-    result = run_once(
-        frames=frames,
-        forming=forming,
-        now=now,
-        state=state,
-        config=cfg,
-        codes=codes,
-        sz=load_sz(),
-        dry_run=dry,
-        paused=paused,
-        kill_reset=os.environ.get("SEG_KILL_RESET") or "",
-        minute_windows=windows,
-        sender=None if dry else post_webhook,
-        guard_closes=load_guard_closes(),
-        open_coins=load_open_coins(),
-    )
-    for line in result["logs"]:
-        print(line)
-    save_outputs(result["state"], result["fills"], result["logs"])
-    summary = {
-        "source": "seg_v1",
-        "dry_run": dry,
-        "paused": paused,
-        "kill": bool(result["state"].get("kill_latched")),
-        "open": len(result["state"].get("positions") or []),
-        "payloads": len(result["payloads"]),
-    }
-    (BASE / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
+    wallet = load_wallet()
+
+    def work():
+        result = run_once(
+            frames=frames,
+            forming=forming,
+            now=now,
+            state=state,
+            config=cfg,
+            codes=codes,
+            sz=load_sz(),
+            dry_run=dry,
+            paused=paused,
+            kill_reset=os.environ.get("SEG_KILL_RESET") or "",
+            minute_windows=windows,
+            sender=None if dry else post_webhook,
+            guard_closes=load_guard_closes(),
+            wallet=wallet,
+            wallet_known=True,
+        )
+        for line in result["logs"]:
+            print(line)
+        return result
+
+    try:
+        call_and_persist(work, lambda result: _persist(state, result, cfg, dry, paused))
+    except Exception as exc:
+        print(f"piloto detenido: {_error_publico(exc)}")
+        return 1
     return 0
 
 

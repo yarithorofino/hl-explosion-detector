@@ -73,6 +73,10 @@ class DetectorStateRaceTest(unittest.TestCase):
         )
         scripts = self.work / "scripts"
         scripts.mkdir()
+        pkg = self.work / "seg_live"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        shutil.copy(REPO / "seg_live" / "state_io.py", pkg / "state_io.py")
         shutil.copy(REPO / "scripts" / "save_state.sh", scripts / "save_state.sh")
         shutil.copy(REPO / "scripts" / "copy_hl_save_state.sh", scripts / "copy_hl_save_state.sh")
         shutil.copy(REPO / "scripts" / "seg_live_save_state.sh", scripts / "seg_live_save_state.sh")

@@ -248,10 +248,26 @@ def handle(actions, memory, *, dry_run, codes, now):
                     print(f"cierre fallido {action['coin']} {action['side']}: {safe}")
                     status = "fallido"
                     alert_type = "sl_close_failed"
+            inc = memory["incidents"].setdefault(key, {"alerts": [], "close_sent": False})
+            already_alerted = alert_type in (inc.get("alerts") or [])
             _mark_alert(memory, key, alert_type)
+            if status == "fallido":
+                from seg_guard.decide import close_backoff
+                inc["close_sent"] = False
+                fails = int(inc.get("close_fails") or 0) + 1
+                inc["close_fails"] = fails
+                inc["next_close_at"] = now + close_backoff(fails)
+                eid = action.get("event_id")
+                memory["closes"] = [
+                    row for row in (memory.get("closes") or [])
+                    if row.get("event_id") != eid
+                ]
             event = _event(alert_type, action, dry_run, now)
             append_event({"at": event["at"], "type": alert_type, "coin": action["coin"], "status": status, "dry_run": dry_run})
-            print(f"alerta {alert_type} {action['coin']} {post_alert(event)}")
+            if already_alerted:
+                print(f"reintento {action['coin']} {action['side']} sin repetir la alerta")
+            else:
+                print(f"alerta {alert_type} {action['coin']} {post_alert(event)}")
             dirty = True
         elif action["kind"] == "alert":
             event = _event(action["type"], action, dry_run, now)
