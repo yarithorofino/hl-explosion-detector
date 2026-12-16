@@ -110,11 +110,17 @@ build_commit() {
   printf '%s' "$commit"
 }
 
+attempts="${SEG_LIVE_PUSH_ATTEMPTS:-6}"
+pause="${SEG_LIVE_PUSH_SLEEP:-2}"
+if ! [[ "$attempts" =~ ^[0-9]+$ ]]; then attempts=6; fi
+if ! [[ "$pause" =~ ^[0-9]+$ ]]; then pause=2; fi
+if (( attempts < 1 )); then attempts=1; fi
+if (( attempts > 6 )); then attempts=6; fi
 pushed=0
-for i in 1 2 3 4 5 6; do
+for ((i = 1; i <= attempts; i++)); do
   if ! parent=$(fetch_tip); then
     echo "No se pudo leer detector-state (intento ${i})." >&2
-    sleep $((i * 2))
+    sleep $((i * pause))
     continue
   fi
   python3 - "$BASE/state.json" "$parent" <<'PY'
@@ -135,7 +141,7 @@ PY
     break
   fi
   echo "Push de seg_live rechazado (intento ${i}). Se reintenta sobre el tip nuevo."
-  sleep $((i * 2))
+  sleep $((i * pause))
 done
 
 if [[ "$pushed" -ne 1 ]]; then

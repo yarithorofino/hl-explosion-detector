@@ -37,6 +37,10 @@ LOOKBACK_HOURS = 48
 # Una entrada recuperada exige que quede al menos esta fracción del R:R de diseño
 # (tpx/ksl del preset). X1 diseña 1:1; un suelo de 2 lo descartaría siempre.
 RR_KEEP = 0.75
+# Una reserva que no llegó a guardar el envío se puede tomar pasados estos minutos.
+CLAIM_TTL = pd.Timedelta(minutes=15)
+# Estos descartes se anotan en el registro y no disparan el webhook.
+LOG_ONLY_REASONS = frozenset({"ocupada", "max_positions", "pausa", "kill"})
 # Tres intentos de 40 s: las dos primeras velas de 1 minuto cubren la ventana.
 FILL_BARS = 2
 
@@ -265,11 +269,25 @@ def _market_price(coin, frames, marks):
     return None
 
 
-def _planned_entry(sig, frame_df):
-    """Apertura de la vela siguiente a la señal: la misma entrada que a tiempo."""
+def _planned_entry(sig, frames, forming=None):
+    """Apertura de la vela de 1h que empieza cuando cierra la señal.
+
+    Es la misma entrada que el backtest. En 4h no vale el cierre de la vela
+    de señal: la apertura está en la serie de 1h, en `close_t`.
+    """
+    close_t = signal_close_time(sig)
+    if forming is not None:
+        ts, px = forming
+        if _stamp(ts) == close_t and float(px) > 0:
+            return float(px)
+    h1 = (frames.get(sig["coin"]) or {}).get("1h")
+    if h1 is not None and len(h1):
+        later = h1[h1.index >= close_t]
+        if len(later) and float(later.o.iloc[0]) > 0:
+            return float(later.o.iloc[0])
+    frame_df = (frames.get(sig["coin"]) or {}).get(sig["tf"])
     if frame_df is None or not len(frame_df):
         return None
-    close_t = signal_close_time(sig)
     later = frame_df[frame_df.index >= close_t]
     if len(later) and float(later.o.iloc[0]) > 0:
         return float(later.o.iloc[0])
@@ -307,8 +325,39 @@ def late_block_reason(side, planned, atr, exit_rule, market):
     return None
 
 
+def _touched_stop_or_tp(sig, frames, entry):
+    """True si alguna vela de 1h, desde el cierre de la señal, toca el stop o el TP."""
+    h1 = (frames.get(sig["coin"]) or {}).get("1h")
+    if h1 is None or not len(h1) or entry is None or entry <= 0:
+        return False
+    lv = levels_from_entry(sig["side"], entry, sig["atr"], sig["exit_rule"])
+    start = signal_close_time(sig)
+    side = int(sig["side"])
+    for row in h1.itertuples():
+        if _stamp(row.Index) < start:
+            continue
+        hi, lo = float(row.h), float(row.l)
+        if side == 1:
+            if lo <= lv["stop"]:
+                return True
+            if lv["tp"] is not None and hi >= lv["tp"]:
+                return True
+        else:
+            if hi >= lv["stop"]:
+                return True
+            if lv["tp"] is not None and lo <= lv["tp"]:
+                return True
+    return False
+
+
 def _paper_already_closed(sig, frames, entry):
-    """True si, entrando a tiempo, la caminata ya habría cerrado antes de ahora."""
+    """True si, entrando a tiempo, la caminata ya habría cerrado antes de ahora.
+
+    En 4h el stop y el TP se miran en las velas de 1h de ese intervalo: una mecha
+    que el cierre de 4h no enseña sí puede haberlos tocado.
+    """
+    if sig.get("tf") == "4h":
+        return _touched_stop_or_tp(sig, frames, entry)
     d = (frames.get(sig["coin"]) or {}).get(sig["tf"])
     if d is None or entry is None or entry <= 0:
         return False
@@ -333,7 +382,20 @@ def _paper_already_closed(sig, frames, entry):
     return not result.get("open")
 
 
-def _prune(state):
+def _claim_age(claim, now):
+    try:
+        at = _stamp((claim or {}).get("at"))
+    except (TypeError, ValueError):
+        return None
+    return _stamp(now) - at
+
+
+def _claim_fresh(claim, now):
+    age = _claim_age(claim, now)
+    return age is not None and age < CLAIM_TTL
+
+
+def _prune(state, now=None):
     sent = state["sent"]
     if len(sent) > 4000:
         items = sorted(sent.items(), key=lambda kv: kv[1].get("at", ""))
@@ -344,6 +406,13 @@ def _prune(state):
     if len(notes) > 4000:
         items = sorted(notes.items(), key=lambda kv: (kv[1] or {}).get("at", ""))
         state["notices"] = dict(items[-3000:])
+    now = _stamp(now) if now is not None else _stamp(pd.Timestamp.now(tz="UTC"))
+    kept = {}
+    for key, claim in (state.get("claims") or {}).items():
+        age = _claim_age(claim, now)
+        if age is None or age <= pd.Timedelta(hours=LOOKBACK_HOURS):
+            kept[key] = claim
+    state["claims"] = kept
 
 
 def _book(state, position, result, cfg, logs):
@@ -457,6 +526,20 @@ def archive_dry_positions(state, dry_run, logs):
     state["positions"] = kept
 
 
+def maker_limit(pos):
+    """Precio del límite. Una post-only recuperada sale al precio de envío, no al cierre."""
+    if pos.get("recovered") and pos.get("send_price"):
+        return float(pos["send_price"])
+    return float(pos["signal_close"])
+
+
+def maker_start(pos):
+    """Inicio de la ventana de 1 minuto. Una recuperada cuenta desde el envío real."""
+    if pos.get("recovered") and pos.get("send_time"):
+        return pos["send_time"]
+    return pos.get("entry_time")
+
+
 def classify_fills(state, windows, logs, now):
     """Estima fill o miss con velas de 1 minuto. Un miss con cancel libera el hueco."""
     if not windows:
@@ -472,7 +555,9 @@ def classify_fills(state, windows, logs, now):
             kept.append(pos)
             logs.append(f"fill pendiente sin velas de 1m {pos['strategy']} {pos['coin']}")
             continue
-        filled, price = chase_fill(int(pos["side"]), float(pos["signal_close"]), list(bars)[:FILL_BARS], float(pos["chase"]))
+        filled, price = chase_fill(
+            int(pos["side"]), maker_limit(pos), list(bars)[:FILL_BARS], float(pos["chase"]),
+        )
         note = {
             "event_id": pos["event_id"],
             "strategy": pos["strategy"],
@@ -569,36 +654,88 @@ def _run_id():
     return os.environ.get("GITHUB_RUN_ID") or f"local-{os.getpid()}"
 
 
-def claim_entry(state, slot, eid):
-    """Reserva la entrada. False si otro proceso ya la tiene.
+def _write_state_atomic(base, state):
+    """El push lee este fichero. Si el claim solo está en memoria, el remoto no lo ve."""
+    path = Path(base) / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("state.json.tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
-    En el mismo disco, el fichero se crea en exclusiva. En Actions, además se
-    empuja a detector-state y se acepta solo si el claim que queda es el nuestro:
-    el merge deja el primero que llegó.
+
+def claim_entry(state, slot, eid, now):
+    """'ok' si la reserva es nuestra, 'taken' si otra pasada la tiene, 'failed' si no se pudo subir.
+
+    Una reserva de más de CLAIM_TTL se puede tomar, siempre que el envío no esté en `sent`.
     """
-    if slot in (state.get("claims") or {}) or eid in (state.get("sent") or {}):
-        owner = (state.get("claims") or {}).get(slot) or {}
-        if owner.get("event_id") not in (None, eid) or eid in (state.get("sent") or {}):
-            return False
+    if eid in (state.get("sent") or {}):
+        return "taken"
+    now = _stamp(now)
     run_id = _run_id()
+    existing = (state.get("claims") or {}).get(slot)
+    if (
+        existing
+        and existing.get("event_id") == eid
+        and existing.get("run") not in (None, run_id)
+        and _claim_fresh(existing, now)
+    ):
+        return "taken"
+    resume = bool(existing and existing.get("run") == run_id and existing.get("event_id") == eid)
     base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
-    if base:
-        path = _claim_path(base, slot)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            return False
-        try:
-            os.write(fd, run_id.encode("utf-8"))
-        finally:
-            os.close(fd)
-    state.setdefault("claims", {})[slot] = {"run": run_id, "event_id": eid, "at": _iso(_stamp(pd.Timestamp.now(tz="UTC")))}
-    if os.environ.get("GITHUB_ACTIONS") == "true" and base:
-        if not _push_claim(base, slot, run_id):
+    if base and not _take_file(base, slot, run_id, now, resume=resume):
+        return "taken"
+    state.setdefault("claims", {})[slot] = {"run": run_id, "event_id": eid, "at": _iso(now)}
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        if not base:
+            return "failed"
+        _write_state_atomic(base, state)
+        outcome = _push_claim(base, slot, run_id)
+        if outcome != "ok":
             release_claim(slot, run_id)
+            if outcome == "taken":
+                try:
+                    disk = json.loads((Path(base) / "state.json").read_text(encoding="utf-8"))
+                    remote = (disk.get("claims") or {}).get(slot)
+                    if remote:
+                        state["claims"][slot] = remote
+                except (OSError, json.JSONDecodeError):
+                    state["claims"].pop(slot, None)
+                return "taken"
             state["claims"].pop(slot, None)
+            return "failed"
+    return "ok"
+
+
+def _take_file(base, slot, run_id, now, resume=False):
+    """True si el fichero local queda a nuestro nombre.
+
+    Uno fresco no se pisa, ni siquiera si el id de la pasada coincide: dos
+    procesos del mismo runner no deben mandar la misma entrada. `resume`
+    solo sigue si este estado ya tenía la reserva.
+    """
+    path = _claim_path(base, slot)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            owner = path.read_text(encoding="utf-8")
+        except OSError:
+            owner = ""
+        age = _stamp(now).timestamp() - path.stat().st_mtime
+        fresh = age < CLAIM_TTL.total_seconds()
+        if fresh:
+            return bool(resume and owner == run_id)
+        try:
+            path.unlink()
+        except OSError:
             return False
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False
+    try:
+        os.write(fd, run_id.encode("utf-8"))
+    finally:
+        os.close(fd)
     return True
 
 
@@ -615,23 +752,45 @@ def release_claim(slot, run_id=None):
         return
 
 
+def _repo_root():
+    root = (os.environ.get("SEG_LIVE_ROOT") or "").strip()
+    if root:
+        return Path(root)
+    return Path(__file__).resolve().parent.parent
+
+
 def _push_claim(base, slot, run_id):
-    """Empuja el estado y comprueba que el claim remoto es el nuestro."""
+    """Empuja el estado ya escrito en disco. 'ok', 'taken' o 'failed'.
+
+    Dos intentos como máximo: el guardado normal puede reintentar más, pero
+    esta reserva no debe encadenar seis esperas.
+    """
     import subprocess
-    script = Path(__file__).resolve().parent.parent / "scripts" / "seg_live_save_state.sh"
+    root = _repo_root()
+    script = root / "scripts" / "seg_live_save_state.sh"
+    env = os.environ.copy()
+    env["SEG_LIVE_PUSH_ATTEMPTS"] = "2"
+    env["SEG_LIVE_PUSH_SLEEP"] = "1"
+    env["SEG_LIVE_BASE"] = str(base)
     try:
-        proc = subprocess.run(["bash", str(script)], cwd=str(script.parent.parent), check=False)
+        proc = subprocess.run(
+            ["bash", str(script)], cwd=str(root), env=env, check=False,
+        )
     except OSError:
-        return False
-    if proc.returncode != 0:
-        return False
+        return "failed"
     path = Path(base) / "state.json"
     try:
         disk = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return False
+        return "failed"
     owner = ((disk.get("claims") or {}).get(slot) or {}).get("run")
-    return owner == run_id
+    if owner == run_id:
+        return "ok" if proc.returncode == 0 else "failed"
+    if owner:
+        return "taken"
+    if proc.returncode != 0:
+        return "failed"
+    return "failed"
 
 
 def send_uncertain(exc):
@@ -720,6 +879,7 @@ def run_once(
     payloads = []
     fill_notes = []
     notices = []
+    gap_rows = []
     sz = sz or {}
 
     apply_kill_reset(state, kill_reset, logs)
@@ -918,11 +1078,17 @@ def run_once(
             row["hour"] = hour
             logs.append(f"{kind} hora={hour} motivo={reason}")
         notices.append(row)
-        if alerter is not None:
-            try:
-                alerter(dict(row))
-            except Exception as exc:
-                logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+        quiet = reason in LOG_ONLY_REASONS
+        grouped = kind in ("hour_gap", "signal_missed") and reason != "envio"
+        if grouped:
+            gap_rows.append(row)
+            return
+        if quiet or alerter is None:
+            return
+        try:
+            alerter(dict(row))
+        except Exception as exc:
+            logs.append(f"aviso no enviado: {exc.__class__.__name__}")
 
     def _alert_envio_once(sig, delay_s):
         """Avisa del fallo una vez, sin cerrar la señal: se reintenta dentro de las 2 h."""
@@ -997,7 +1163,7 @@ def run_once(
             logs.append(f"salto {label}: sin velas")
             return
         if late:
-            planned = _planned_entry(sig, d)
+            planned = _planned_entry(sig, frames, (forming or {}).get(sig["coin"]))
             market = _market_price(sig["coin"], frames, marks)
             if planned is None or planned <= 0 or market is None:
                 notice("signal_skipped", "entrada", sig, delay_s=delay_s)
@@ -1075,8 +1241,16 @@ def run_once(
         apply_pair(body, sig["coin"], cfg)
         for note in notes_wh:
             logs.append(f"aviso webhook {label}: {note}")
-        if not claim_entry(state, slot, eid):
+        reserved = claim_entry(state, slot, eid, now)
+        if reserved == "taken":
+            notice("signal_skipped", "reservada", sig, delay_s=delay_s)
+            hold_hour["retry"] = True
             logs.append(f"salto {label}: señal ya reservada")
+            return
+        if reserved != "ok":
+            _alert_envio_once(sig, delay_s)
+            hold_hour["retry"] = True
+            logs.append(f"salto {label}: no se pudo reservar")
             return
         sent_how = deliver("entry", eid, body, sig["coin"], slot=slot)
         if not sent_how:
@@ -1115,6 +1289,7 @@ def run_once(
             "chase": execution["max_chase_distance"],
             "signal_close": signal_px,
             "send_price": send_px,
+            "send_time": _iso(now),
             "recovered": bool(late),
             "dry_run": bool(dry_run),
             "fill_status": (
@@ -1150,14 +1325,29 @@ def run_once(
                 logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
             continue
         if age > RECOVER:
-            notice("hour_gap", "hueco", hour=key, delay_s=int(age.total_seconds()))
-            for sig in signals_on_close(frames, close_t, start=start, index=sig_index):
+            sigs = signals_on_close(frames, close_t, start=start, index=sig_index)
+            failed = [
+                sig for sig in sigs
+                if f"envio:{sig['event_id']}" in state["notices"]
+                and sig["event_id"] not in state["sent"]
+            ]
+            if failed:
                 notice(
-                    "signal_missed",
-                    "retraso",
-                    sig,
-                    delay_s=int((_stamp(now) - signal_close_time(sig)).total_seconds()),
+                    "signal_missed", "envio", failed[0],
+                    delay_s=int((_stamp(now) - signal_close_time(failed[0])).total_seconds()),
                 )
+            else:
+                pending = [
+                    sig for sig in sigs
+                    if sig["event_id"] not in state["sent"]
+                ]
+                if pending or not sigs:
+                    notice("hour_gap", "hueco", hour=key, delay_s=int(age.total_seconds()))
+                for sig in pending:
+                    notice(
+                        "signal_missed", "retraso", sig,
+                        delay_s=int((_stamp(now) - signal_close_time(sig)).total_seconds()),
+                    )
             _mark_hour(key)
             continue
         hold_hour["retry"] = False
@@ -1171,6 +1361,30 @@ def run_once(
         if not hold_hour["retry"]:
             _mark_hour(key)
 
+    if gap_rows and alerter is not None:
+        try:
+            alerter({
+                "source": "seg_guard",
+                "type": "hour_gap",
+                "reason": "hueco",
+                "dry_run": bool(dry_run),
+                "at": _iso(now),
+                "count": len(gap_rows),
+                "hours": [row.get("hour") for row in gap_rows if row.get("hour")],
+                "signals": [
+                    {
+                        "strategy": row.get("strategy"),
+                        "coin": row.get("coin"),
+                        "side": row.get("side"),
+                        "signal_time": row.get("signal_time"),
+                        "reason": row.get("reason"),
+                    }
+                    for row in gap_rows if row.get("strategy")
+                ],
+            })
+        except Exception as exc:
+            logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+
     if state.get("kill_latched"):
         logs.append("estado: KILL SWITCH ACTIVO")
     dd = drawdown_r(state, cfg)
@@ -1181,7 +1395,7 @@ def run_once(
         f"R_ensayo={float(state.get('dry_realized_r') or 0):.3f} "
         f"dry_run={'sí' if dry_run else 'no'} pausa={'sí' if paused else 'no'}"
     )
-    _prune(state)
+    _prune(state, now)
     return {"logs": logs, "payloads": payloads, "fills": fill_notes, "notices": notices, "state": state}
 
 

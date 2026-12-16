@@ -16,7 +16,7 @@ import pandas as pd
 from seg_live import hl
 from seg_live.book import frame
 from seg_guard.hl_public import read_account
-from seg_live.engine import empty_state, parse_now, run_once
+from seg_live.engine import empty_state, maker_start, parse_now, run_once
 from seg_live.http import blocked, error_body, json_request
 from seg_live.payloads import pair_checklist
 from seg_live.spec import all_coins
@@ -232,7 +232,7 @@ def minute_windows(state, now):
         if pos.get("fill_status") != "pendiente":
             continue
         try:
-            start = pd.Timestamp(pos["entry_time"])
+            start = pd.Timestamp(maker_start(pos))
             if start.tzinfo is None:
                 start = start.tz_localize("UTC")
             start_ms = int(start.timestamp() * 1000)
