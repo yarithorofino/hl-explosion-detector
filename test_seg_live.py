@@ -13,6 +13,7 @@ from seg_live.book import frame, levels_from_entry, manage_open, pending_signal,
 from seg_live.engine import empty_state, run_once
 from seg_live.maker import chase_fill
 from seg_live.payloads import apply_pair, code_status, dumps, entry_payload, exit_payload, pair_checklist, pair_code
+from seg_live.schedule import bar_key
 from seg_live.sizing import round_size, size_position
 from seg_live.spec import EXCLUDED, EXITS, PILOT, all_coins
 
@@ -291,7 +292,50 @@ class EngineTests(unittest.TestCase):
         second = self._run([sig], state=first["state"])
         self.assertEqual(second["payloads"], [])
         self.assertEqual(len(second["state"]["positions"]), 1)
-        self.assertTrue(any("ya registrada" in line for line in second["logs"]))
+        self.assertTrue(any("ya procesada" in line for line in second["logs"]))
+        self.assertIn(bar_key(self.now), second["state"]["bars_done"])
+
+    def test_a_done_bar_still_sends_the_exit(self):
+        state = empty_state()
+        state["bars_done"] = [bar_key(self.now)]
+        state["positions"] = [{
+            "event_id": "seg_v1:MAJ_RV2_SHORT:BTC:1",
+            "strategy": "MAJ_RV2_SHORT",
+            "segment": "majors",
+            "tf": "1h",
+            "exit_rule": "X2",
+            "coin": "BTC",
+            "side": -1,
+            "side_name": "short",
+            "signal_time": self.sig_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "entry": 100.0,
+            "stop": 110.0,
+            "tp": 80.0,
+            "atr": 5.0,
+            "size": 0.2,
+            "risk_usd": 4.5,
+            "dry_run": False,
+            "fill_status": "mercado",
+            "order_type": "market",
+        }]
+        closed = {
+            "open": False,
+            "exit": 100.0,
+            "exit_reason": "tiempo",
+            "exit_time": self.now,
+            "r": -0.4,
+            "stop_actual": 110.0,
+        }
+        with patch("seg_live.engine.manage_open", return_value=closed):
+            result = self._run(
+                [_signal("ETH", "MAJ_ICHI1H_SHORT", self.sig_time)],
+                state=state,
+                dry_run=False,
+                codes={"BTC": {"exit_short": "SALIDA"}, "ETH": {"enter_short": "ENTRADA"}},
+                sender=lambda body, coin=None: None,
+            )
+        self.assertEqual([p["kind"] for p in result["payloads"]], ["exit"])
+        self.assertTrue(any("ya procesada" in line for line in result["logs"]))
 
     def test_caps_skip_the_seventh_and_a_second_signal_on_the_same_coin(self):
         coins = ["BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX"]

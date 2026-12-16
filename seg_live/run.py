@@ -5,6 +5,7 @@ La URL y los códigos salen de secretos y no se imprimen.
 """
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -155,6 +156,32 @@ def needed_tfs():
     return out
 
 
+_SECRET_ENV = (
+    "WT_WEBHOOK_URL",
+    "WT_WEBHOOK_URLS",
+    "WT_ACTION_CODES",
+    "SEG_NOTIFY_URL",
+    "SEG_KILL_RESET",
+    "COPYHL_WEBHOOK_TOKEN",
+    "COPY_HL_WEBHOOK_URL",
+    "GITHUB_TOKEN",
+)
+
+
+def _error_publico(exc):
+    """Clase y mensaje, sin URLs ni secretos del entorno."""
+    text = str(exc).replace("\n", " ")
+    for name in _SECRET_ENV:
+        raw = os.environ.get(name) or ""
+        if len(raw) >= 6 and raw in text:
+            text = text.replace(raw, "***")
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"\s+", " ", text).strip()[:180]
+    if text:
+        return f"{exc.__class__.__name__}: {text}"
+    return exc.__class__.__name__
+
+
 def build_market(now):
     now_ts = pd.Timestamp(now)
     if now_ts.tzinfo is None:
@@ -190,7 +217,7 @@ def build_market(now):
                 if open_px is not None:
                     forming[coin] = open_px
             except Exception as exc:
-                errors.append(f"{coin}: {exc.__class__.__name__}")
+                errors.append(f"{coin}: {_error_publico(exc)}")
     return frames, forming, errors
 
 
@@ -324,5 +351,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:
-        print(f"piloto detenido: {exc.__class__.__name__}")
+        print(f"piloto detenido: {_error_publico(exc)}")
         sys.exit(1)

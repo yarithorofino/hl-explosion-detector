@@ -10,6 +10,8 @@ fi
 
 cd "$(dirname "$(readlink -f "$0")")/.."
 export GIT_TERMINAL_PROMPT=0
+exec 9>/tmp/hl-detector-state.lock
+flock -w 240 9
 
 BASE="${SEG_GUARD_BASE:-$(pwd)/seg_guard_state}"
 if [[ ! -s "$BASE/state.json" ]]; then
