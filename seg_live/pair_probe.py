@@ -20,6 +20,15 @@ class ProbeAbort(RuntimeError):
     """No se envía nada. El mensaje no lleva secretos."""
 
 
+def parse_coins(raw):
+    """'BTC, AVAX,NEAR' -> ['BTC', 'AVAX', 'NEAR']. Una sola moneda sigue valiendo."""
+    parts = [part.strip() for part in (raw or "").replace(";", ",").split(",")]
+    coins = [part for part in parts if part]
+    if not coins:
+        raise ProbeAbort("falta la moneda")
+    return coins
+
+
 def canonical_coin(raw, known):
     text = (raw or "").strip()
     for coin in known:
@@ -110,6 +119,29 @@ def prepare(positions, *, coin, pair_field, pair_value, codes, pair_codes):
     return name, pair, bodies
 
 
+def prepare_many(positions, *, coins, pair_field, pair_value, codes, pair_codes):
+    """Una moneda con posición no impide probar las demás. El par explícito solo vale para una."""
+    raw_list = coins if isinstance(coins, (list, tuple)) else parse_coins(coins)
+    shared_value = (pair_value or "").strip()
+    if len(raw_list) > 1:
+        shared_value = ""
+    ready = []
+    aborts = []
+    for raw in raw_list:
+        try:
+            ready.append(prepare(
+                positions,
+                coin=raw,
+                pair_field=pair_field,
+                pair_value=shared_value,
+                codes=codes,
+                pair_codes=pair_codes,
+            ))
+        except ProbeAbort as exc:
+            aborts.append(str(exc))
+    return ready, aborts
+
+
 def report_line(label, status, response, secrets):
     shown = redact_text(response, secrets)
     if len(shown) > 2000:
@@ -135,29 +167,35 @@ def main():
     if not url:
         print("falta WT_WEBHOOK_URL; no se envía nada.")
         return 1
+    pair_codes = load_pair_codes()
     try:
         positions, _marks = read_account(wallet)
-        name, pair, bodies = prepare(
+        ready, aborts = prepare_many(
             positions,
-            coin=coin,
+            coins=coin,
             pair_field=field,
             pair_value=value,
             codes=codes,
-            pair_codes=load_pair_codes(),
+            pair_codes=pair_codes,
         )
     except ProbeAbort as exc:
         print(str(exc))
         return 1
+    for message in aborts:
+        print(message)
     secrets = [url, raw_codes]
-    for body in bodies:
-        if isinstance(body.get("code"), str):
-            secrets.append(body["code"])
-    print(f"prueba de par moneda={name} campo={field} valor={pair} cierres=2 sin entrada")
     labels = ("exit_long", "exit_short")
-    for label, body in zip(labels, bodies):
-        status, response = post_exit(url, body)
-        print(report_line(label, status, response, secrets))
-        print("enviado " + json.dumps(redact(body), ensure_ascii=False))
+    for name, pair, bodies in ready:
+        for body in bodies:
+            if isinstance(body.get("code"), str):
+                secrets.append(body["code"])
+        print(f"prueba de par moneda={name} campo={field} valor={pair} cierres=2 sin entrada")
+        for label, body in zip(labels, bodies):
+            status, response = post_exit(url, body)
+            print(report_line(label, status, response, secrets))
+            print("enviado " + json.dumps(redact(body), ensure_ascii=False))
+    if aborts or not ready:
+        return 1
     return 0
 
 

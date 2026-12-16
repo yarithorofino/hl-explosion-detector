@@ -7,7 +7,9 @@ from seg_live.pair_probe import (
     assert_flat,
     exit_bodies,
     open_on_coin,
+    parse_coins,
     prepare,
+    prepare_many,
     redact_text,
     resolve_pair,
 )
@@ -30,6 +32,31 @@ class AbortTests(unittest.TestCase):
         assert_flat([], "BTC")
         assert_flat([pos("BTC", size=0)], "BTC")
         self.assertFalse(open_on_coin([pos("ETH")], "BTC"))
+
+    def test_comma_list_checks_each_coin_and_still_sends_the_flat_ones(self):
+        self.assertEqual(parse_coins("BTC,AVAX,NEAR,MEME"), ["BTC", "AVAX", "NEAR", "MEME"])
+        self.assertEqual(parse_coins(" BTC, AVAX "), ["BTC", "AVAX"])
+        codes = {
+            coin: {"exit_long": f"L-{coin}", "exit_short": f"S-{coin}"}
+            for coin in ("BTC", "AVAX", "NEAR", "MEME")
+        }
+        pair_codes = {coin: f"{coin}-USDC" for coin in codes}
+        ready, aborts = prepare_many(
+            [pos("AVAX", size=2)],
+            coins="BTC,AVAX,NEAR,MEME",
+            pair_field="pair",
+            pair_value="",
+            codes=codes,
+            pair_codes=pair_codes,
+        )
+        self.assertEqual([row[0] for row in ready], ["BTC", "NEAR", "MEME"])
+        self.assertEqual(len(aborts), 1)
+        self.assertIn("AVAX", aborts[0])
+        self.assertIn("no se envía", aborts[0])
+        for name, pair, bodies in ready:
+            self.assertEqual(pair, f"{name}-USDC")
+            self.assertEqual(len(bodies), 2)
+            self.assertTrue(all(body["reduceOnly"] is True for body in bodies))
 
     def test_prepare_refuses_when_the_coin_is_open(self):
         codes = {"BTC": {"exit_long": "SECRETO-L", "exit_short": "SECRETO-S"}}
