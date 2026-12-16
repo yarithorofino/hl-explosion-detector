@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from seg_guard.decide import empty_memory, guard_already_closed, step
+from seg_guard.decide import close_backoff, empty_memory, guard_already_closed, incident_key, step
+from seg_guard.watch import handle
 from seg_guard.hl_public import parse_marks, parse_positions
 from seg_guard.levels import breached, effective_stop, initial_stop, near_liquidation, trail_fractions
 from seg_live.engine import empty_state, run_once
@@ -114,6 +115,33 @@ class DecideTests(unittest.TestCase):
         step(40, pos, book, memory, {"BTC": 100})
         actions = step(80, pos, book, memory, {"BTC": 110})
         self.assertEqual(actions, [])
+
+    def test_a_failed_close_retries_with_backoff_and_alerts_once(self):
+        memory = empty_memory()
+        book = [pilot()]
+        pos = [wallet(entry=100, liq=200)]
+        step(0, pos, book, memory, {"BTC": 110})
+        step(30, pos, book, memory, {"BTC": 110})
+        actions = step(60, pos, book, memory, {"BTC": 110})
+        self.assertEqual(actions[0]["kind"], "close")
+        alerts = []
+        with patch("seg_guard.watch.post_wt", side_effect=RuntimeError("HTTP 503")), \
+                patch("seg_guard.watch.post_alert", side_effect=lambda ev: alerts.append(ev) or "ok"), \
+                patch("seg_guard.watch.append_event"), \
+                patch("seg_guard.watch.save_memory"), \
+                patch("seg_guard.watch._pair_cfg", return_value={"include_pair": False}):
+            handle(actions, memory, dry_run=False, codes={"BTC": {"exit_short": "CODIGO"}}, now=60)
+            key = incident_key("BTC", "short", 100)
+            self.assertFalse(memory["incidents"][key]["close_sent"])
+            self.assertEqual(memory["closes"], [])
+            self.assertEqual(close_backoff(1), 30)
+            self.assertEqual(step(70, pos, book, memory, {"BTC": 110}), [])
+            again = step(90, pos, book, memory, {"BTC": 110})
+            self.assertEqual(again[0]["kind"], "close")
+            handle(again, memory, dry_run=False, codes={"BTC": {"exit_short": "CODIGO"}}, now=90)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["type"], "sl_close_failed")
+        self.assertNotIn("CODIGO", json.dumps(alerts[0]))
 
     def test_still_open_two_minutes_later_alerts_once(self):
         memory = empty_memory()

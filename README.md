@@ -315,13 +315,13 @@ El mismo permiso de escritura de Actions vale para los dos workflows. No se pisa
 
 # Piloto en vivo seg_v1
 
-Ocho estrategias del libro de papel seg_v1, con 300 USDC y 1,5% de riesgo por operación (4,5 USDC por R). El motor corre poco después del cierre de la vela de 1h: lo lanza el vigilante entre el minuto 5 y el 15, y si ese turno no está, los crons de respaldo de los minutos 42 y 55 (`.github/workflows/seg_live.yml`). Las de 4h solo abren en la hora en que esa vela acaba de cerrar. La señal es la del paper: se confirma al cierre y la entrada de referencia es la apertura de la vela siguiente. El stop, el objetivo y el plazo salen del mismo ATR(14) y del mismo preset (X1, X2 o X3).
+Ocho estrategias del libro de papel seg_v1, con 300 USDC y 0,35% de riesgo por operación (1,05 USDC por R). El motor corre poco después del cierre de la vela de 1h: lo lanza el vigilante entre el minuto 5 y el 15, y si ese turno no está, los crons de respaldo de los minutos 42 y 55 (`.github/workflows/seg_live.yml`). Las de 4h solo abren en la hora en que esa vela acaba de cerrar. La señal es la del paper: se confirma al cierre y la entrada de referencia es la apertura de la vela siguiente. El stop, el objetivo y el plazo salen del mismo ATR(14) y del mismo preset (X1, X2 o X3).
 
 Por defecto es **ensayo**: arma el JSON, lo escribe en el registro y no hace POST. Las primeras 24–48 h deben quedarse así.
 
 No guarda claves del exchange ni la URL del webhook. El estado (posiciones, R, ids ya enviados, fills estimados) vive en `seg_live/` de la rama `detector-state`. Ese guardado no borra `copy_hl/` ni el paper, y el guardado del paper tampoco borra `seg_live/`.
 
-Quedan fuera: MEM_RV5_SHORT, MAJ_ICHI_LONG, MID_RV5_LONG, MAJ_KMR_SHORT, MAJ_ST_SHORT, MEM_ICHI_SHORT y MID_MACD_SHORT. No hay filtro de régimen de BTC. Como mucho 6 posiciones, y una sola por moneda. Si el R realizado desde el último rearme llega a **−10R (−45 USDC)**, no se abren más entradas; las que ya están abiertas siguen hasta su salida. Para reanudar hay que cambiar la variable `SEG_KILL_RESET` por un texto nuevo: el contador de −10R vuelve a empezar desde el R ya hecho, no se borra el histórico.
+Quedan fuera: MEM_RV5_SHORT, MAJ_ICHI_LONG, MID_RV5_LONG, MAJ_KMR_SHORT, MAJ_ST_SHORT, MEM_ICHI_SHORT y MID_MACD_SHORT. No hay filtro de régimen de BTC. Como mucho 6 posiciones, y una sola por moneda. El kill mira el realizado en USDC desde su máximo, no desde el inicio: a **−70R** (73,5 USDC con el riesgo actual) no se abren más entradas. A **−45R** sale un aviso, una vez por caída, y no cambia el tamaño. No hay paso intermedio de reducir el riesgo. Las abiertas siguen hasta su salida. Para reanudar hay que cambiar `SEG_KILL_RESET`: el máximo pasa a ser el realizado de ese momento. El umbral en dólares se mueve si se cambia `risk_pct`, porque −70R se divide por el R base de la config. El R de cada cierre vivo resta la comisión de Hyperliquid y, además, 0,035 % por lado de WunderTrading. El apalancamiento de cada orden es el que deja la liquidación aislada más allá de 1,5 veces el stop, nunca por encima del máximo de la moneda. Antes de abrir se mira la wallet: si esa moneda ya está abierta, no se manda otra. En la pasada siguiente se confirma que la posición existe; si no está, no suma R. Si la wallet sigue con la moneda, no se da por cerrada.
 
 ## Qué crear en GitHub
 
@@ -380,13 +380,13 @@ Ejemplo con códigos falsos:
 - Ensayo: `SEG_DRY_RUN` en `true`, o sin crear la variable. El registro dice `DRY_RUN` y el código de acción sale como `***`.
 - Vivo: pon la variable `SEG_DRY_RUN` en `false`. Hace falta también `WT_WEBHOOK_URL`. Si falta la URL, se queda en ensayo. Las posiciones que solo existieron en el ensayo se archivan y no se les manda un cierre.
 - Pausa: `SEG_PAUSED` en `true`. No abre entradas. Las salidas por tiempo sí se mandan, y el stop y el objetivo siguen en el bot.
-- Kill switch: al llegar a −10R el registro lo dice en mayúsculas y el estado queda con `kill_latched`. Para seguir, cambia `SEG_KILL_RESET`.
+- Kill switch: al caer −70R desde el máximo el registro lo dice en mayúsculas y el estado queda con `kill_latched` y `kill_reason: dd_pico`. Para seguir, cambia `SEG_KILL_RESET`.
 
-No relances a mano la misma hora si el POST ya salió y falló el guardado del estado: un segundo POST podría repetir la orden. Si el guardado terminó bien, repetir la pasada no reenvía.
+Si un POST sale y la pasada se cae después, el estado se guarda igual y esa vela no se reenvía. Repetir la pasada con el estado ya escrito no manda otra entrada de la misma estrategia, moneda y vela.
 
 ## Maker o mercado, por estrategia
 
-La entrada no es la misma para las ocho. Se miró, en las velas públicas de Hyperliquid, si un límite post-only al cierre de la señal se llena dentro de la persecución (0,25%, 3 intentos de 40 s) y qué R habrían tenido las que no llenan si se hubieran tomado a mercado. La comisión es la del nivel base de Hyperliquid: maker 0,015%, taker 0,045%. El R neto resta eso, y el deslizamiento del paper solo en las patas que cruzan el libro. 1R son 4,5 USDC. El objetivo, si es un límite, paga maker; el stop, el trailing y el plazo pagan taker.
+La entrada no es la misma para las ocho. Se miró, en las velas públicas de Hyperliquid, si un límite post-only al cierre de la señal se llena dentro de la persecución (0,25%, 3 intentos de 40 s) y qué R habrían tenido las que no llenan si se hubieran tomado a mercado. La comisión es la del nivel base de Hyperliquid: maker 0,015%, taker 0,045%. El R neto resta eso, y el deslizamiento del paper solo en las patas que cruzan el libro. En el estudio, 1R eran 4,5 USDC. El objetivo, si es un límite, paga maker; el stop, el trailing y el plazo pagan taker.
 
 La API solo guarda unas 5000 velas de cada intervalo: 1 minuto unos 3,5 días, 5 minutos unos 18 días (desde el 27 nov 2026) y 15 minutos unos 52 días. Dos minutos caben en la vela de 1m, pero en esos 3,5 días casi no cierra ninguna operación de 4h. La decisión usa la primera vela de 5 minutos, que es un poco más ancha que los 120 s y por eso infla el fill. Si esa vela sale con fill del 100%, no se ve la selección adversa y se juzga la vela de 5 minutos siguiente: la orden real no sale en el segundo cero. Hace falta ganarle al mercado por al menos 0,03R. Si la ventaja es solo la comisión, se queda en mercado.
 
@@ -459,7 +459,7 @@ Cada 30 segundos:
 2. Cada 3 minutos refresca `seg_live/state.json` de `detector-state` para saber el stop previsto, el ATR y la regla de salida.
 3. Calcula el nivel como lo coloca WunderTrading. El aviso llevó una fracción de la entrada prevista (`priceDeviation`); WT la aplica a la entrada real (`entryPx`). Un fill a 102 con fracción 0,04 deja el stop en 102 × 1,04, no en el precio que tenía el paper. En X3, además, el trailing se activa cuando el precio a favor recorre 0,5 ATR y a partir de ahí el stop queda a 3 ATR de ese extremo, medidos como fracción de `entryPx`. El vigilante solo aprieta el stop con los marks que va viendo: si se pierde un pico entre lecturas, su trailing queda más holgado que el de WT, así que no cierra antes de tiempo.
 4. Si el mark ha pasado ese nivel por un 0,10% y la posición sigue así al menos 60 segundos, manda un cierre: código `exit_long` o `exit_short` de esa moneda, mercado, `reduceOnly`, cantidad igual al tamaño real. El 0,10% está por encima del ruido del mark (unos pocos puntos básicos) y muy por debajo de un stop de 1,5–2,5 ATR. Los 60 segundos descartan un pico que vuelve.
-5. Un solo cierre por posición e incidente (moneda, lado y precio de entrada). Si a los 2 minutos sigue abierta, o el POST falla, avisa una vez. No repite el cierre.
+5. Un cierre por posición e incidente (moneda, lado y precio de entrada). Si el POST falla, se reintenta en el ciclo siguiente con espera creciente (30 s, 60 s, hasta 5 min) y se avisa una sola vez. Si WunderTrading acepta el cierre y a los 2 minutos sigue abierta, avisa una vez y no manda otro.
 
 También avisa, una vez por incidente, si hay una posición en la wallet que el piloto no tiene (espera 10 minutos, porque la pasada horaria tarda en guardar el estado), si el mark está a menos de un 5% de la liquidación, o si la API no responde durante 3 minutos.
 

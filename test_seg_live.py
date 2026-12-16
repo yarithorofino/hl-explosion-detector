@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Piloto seg_v1. Sin red y sin webhook: paridad con el paper, tamaño, topes e idempotencia."""
 import json
+import os
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,12 +11,21 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from seg_live.book import frame, levels_from_entry, manage_open, pending_signal, simulate
-from seg_live.engine import empty_state, run_once
+from seg_live.book import frame, levels_from_entry, manage_open, pending_signal, r_multiple, side_costs, simulate
+from seg_live.engine import (
+    _book,
+    apply_kill_reset,
+    drawdown_r,
+    empty_state,
+    ensure_kill,
+    run_once,
+)
+from seg_live.run import call_and_persist
+from seg_live.state_io import merge_live, migrate_state
 from seg_live.maker import chase_fill
 from seg_live.payloads import apply_pair, code_status, dumps, entry_payload, exit_payload, pair_checklist, pair_code
 from seg_live.schedule import bar_key
-from seg_live.sizing import round_size, size_position
+from seg_live.sizing import isolated_leverage, round_size, size_position
 from seg_live.spec import EXCLUDED, EXITS, PILOT, all_coins
 
 
@@ -171,6 +182,14 @@ class SizingTests(unittest.TestCase):
         self.assertLess(sized["risk_usd"], 4.5)
         self.assertLessEqual(sized["leverage"], 5 + 1e-9)
 
+    def test_wide_stop_lowers_isolated_leverage_below_the_coin_cap(self):
+        # MID_KMR_SHORT, stop 15,9 % en una moneda cuyo máximo es 10x.
+        lev = isolated_leverage(0.159, 10, 5)
+        self.assertEqual(lev, 3)
+        mmr = 1 / 20
+        self.assertGreater(1 / lev - mmr, 1.5 * 0.159)
+        self.assertIsNone(isolated_leverage(0.70, 5, 5))
+
     def test_coin_leverage_can_be_tighter_than_five(self):
         sized, why = size_position(
             100, 100.2,
@@ -261,7 +280,7 @@ class EngineTests(unittest.TestCase):
                 paused=kw.get("paused", False),
                 kill_reset=kw.get("kill_reset", ""),
                 codes=kw.get("codes"),
-                sz=kw.get("sz"),
+                sz=kw.get("sz", {coin: {"szDecimals": 5, "maxLeverage": 40} for coin in self.frames}),
                 sender=kw.get("sender"),
                 config=kw.get("config"),
             )
@@ -350,6 +369,8 @@ class EngineTests(unittest.TestCase):
     def test_kill_switch_blocks_entries_and_still_manages_the_exit(self):
         state = empty_state()
         state["realized_r"] = -10.0
+        state["peak_usd"] = 0.0
+        state["realized_usd"] = -73.5
         state["positions"] = [{
             "event_id": "seg_v1:MAJ_RV2_SHORT:BTC:1",
             "strategy": "MAJ_RV2_SHORT",
@@ -494,9 +515,13 @@ class ConfigTests(unittest.TestCase):
             kind = cfg["execution"][sid]["order_type"]
             self.assertIn(kind, ("market", "best_bid_ask_limit"))
             self.assertIn(cfg["execution"][sid]["after_max_attempts"], ("market", "cancel"))
-        self.assertEqual(cfg["capital_usd"] * cfg["risk_pct"], 4.5)
+        self.assertAlmostEqual(cfg["capital_usd"] * cfg["risk_pct"], 1.05)
+        self.assertEqual(cfg["risk_pct"], 0.0035)
         self.assertEqual(cfg["max_positions"], 6)
-        self.assertEqual(cfg["kill_r"], -10)
+        self.assertEqual(cfg["kill_dd_r"], -70)
+        self.assertEqual(cfg["warn_dd_r"], -45)
+        self.assertIsNone(cfg["derisk_dd_r"])
+        self.assertEqual(cfg["min_notional_usd"], 11)
 
 
 class PairMapTests(unittest.TestCase):
@@ -623,6 +648,247 @@ class PayloadSnapshotTests(unittest.TestCase):
         self.assertEqual(body["trailingStop"], {"activation": 0.01, "execute": 0.06})
         self.assertEqual(body["orderType"], "market")
         self.assertNotIn("orderTypeSettings", body)
+
+
+class RiskAndStateTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 16, 12, 10, tzinfo=timezone.utc)
+        self.sig_time = pd.Timestamp(self.now - timedelta(hours=1, minutes=3))
+        self.cfg = {
+            "capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05,
+            "kill_dd_r": -70, "warn_dd_r": -45,
+        }
+
+    def _run(self, signals, state=None, **kw):
+        state = empty_state() if state is None else state
+        frames = {"BTC": {"1h": _bar(self.sig_time, 100.0)}}
+        with patch("seg_live.engine.collect_signals", return_value=signals):
+            return run_once(
+                frames=frames,
+                forming=None,
+                now=self.now,
+                state=state,
+                dry_run=kw.get("dry_run", True),
+                codes=kw.get("codes"),
+                sz={"BTC": {"szDecimals": 5, "maxLeverage": 40}},
+                sender=kw.get("sender"),
+                config=kw.get("config", self.cfg),
+                wallet=kw.get("wallet"),
+                wallet_known=kw.get("wallet_known", False),
+                open_coins=kw.get("open_coins"),
+            )
+
+    def test_list_sent_and_base_dir_do_not_crash_or_resend(self):
+        sig = _signal("BTC", "MAJ_RV2_SHORT", self.sig_time)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "state.json").write_text(json.dumps({"sent": []}), encoding="utf-8")
+            with patch.dict(os.environ, {"SEG_LIVE_BASE": tmp}):
+                first = self._run([sig])
+                self.assertEqual(len(first["payloads"]), 1)
+                self.assertIsInstance(first["state"]["sent"], dict)
+                (Path(tmp) / "state.json").write_text(
+                    json.dumps({"sent": [sig["event_id"]], "positions": [], "closed": []}),
+                    encoding="utf-8",
+                )
+                fresh = empty_state()
+                second = self._run([sig], state=fresh)
+        self.assertEqual(second["payloads"], [])
+        self.assertIsInstance(second["state"]["sent"], dict)
+        self.assertIn(sig["event_id"], second["state"]["sent"])
+
+    def test_same_strategy_coin_and_bar_is_not_sent_twice(self):
+        sig = _signal("BTC", "MAJ_RV2_SHORT", self.sig_time)
+        first = self._run([sig])
+        first["state"]["bars_done"] = []
+        second = self._run([sig], state=first["state"])
+        self.assertEqual(len(first["payloads"]), 1)
+        self.assertEqual(second["payloads"], [])
+
+    def test_state_is_persisted_when_the_pass_crashes_after_the_post(self):
+        state = empty_state()
+        saved = {}
+
+        def work():
+            state["sent"]["seg_v1:MAJ_RV2_SHORT:BTC:1"] = {"kind": "entry", "dry_run": False}
+            raise RuntimeError("despues del POST")
+
+        with self.assertRaises(RuntimeError):
+            call_and_persist(work, lambda result: saved.update(sent=dict(state["sent"]), result=result))
+        self.assertEqual(saved["sent"]["seg_v1:MAJ_RV2_SHORT:BTC:1"]["kind"], "entry")
+        self.assertIsNone(saved["result"])
+
+    def test_merge_keeps_sent_from_both_sides(self):
+        local = empty_state()
+        local["sent"] = {"a": {"kind": "entry"}}
+        remote = {"sent": ["b"], "positions": [{
+            "event_id": "p1", "coin": "ETH", "strategy": "MAJ_RV2_SHORT",
+        }]}
+        merged = merge_live(local, remote)
+        self.assertIn("a", merged["sent"])
+        self.assertIn("b", merged["sent"])
+        self.assertEqual(merged["positions"][0]["event_id"], "p1")
+
+    def test_migration_from_old_state(self):
+        old = {"sent": ["seg_v1:x"], "realized_r": -3, "closed": [
+            {"event_id": "c1", "pnl_usd": -2.5, "dry_run": False, "r": -1},
+        ]}
+        state = migrate_state(old)
+        self.assertIsInstance(state["sent"], dict)
+        self.assertIn("seg_v1:x", state["sent"])
+        self.assertAlmostEqual(state["realized_usd"], -2.5)
+        self.assertAlmostEqual(state["peak_usd"], -2.5)
+        self.assertFalse(state["warn_dd_sent"])
+
+    def test_kill_from_peak_ignores_drawdown_from_inception(self):
+        state = empty_state()
+        state["realized_usd"] = 30 * 1.05
+        state["peak_usd"] = 30 * 1.05
+        logs = []
+        _book(state, {"event_id": "e", "strategy": "S", "coin": "BTC", "side_name": "short",
+                      "risk_usd": 1.05, "dry_run": False},
+              {"r": -60, "exit_reason": "sl", "exit_time": self.now}, self.cfg, logs)
+        self.assertFalse(state["kill_latched"])
+        self.assertGreater(drawdown_r(state, {"risk_usd": 1.05}), -70)
+
+    def test_kill_from_peak_latches_and_still_manages_the_exit(self):
+        state = empty_state()
+        state["realized_usd"] = 20 * 1.05
+        state["peak_usd"] = 20 * 1.05
+        _book(state, {"event_id": "e", "strategy": "S", "coin": "ETH", "side_name": "short",
+                      "risk_usd": 1.05, "dry_run": False},
+              {"r": -70, "exit_reason": "sl", "exit_time": self.now}, self.cfg, [])
+        self.assertTrue(state["kill_latched"])
+        self.assertEqual(state["kill_reason"], "dd_pico")
+        held = {
+            "event_id": "seg_v1:MAJ_RV2_SHORT:BTC:1",
+            "strategy": "MAJ_RV2_SHORT", "segment": "majors", "tf": "1h", "exit_rule": "X2",
+            "coin": "BTC", "side": -1, "side_name": "short",
+            "signal_time": self.sig_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "entry": 100.0, "stop": 110.0, "tp": 80.0, "atr": 5.0, "size": 0.2,
+            "risk_usd": 1.05, "dry_run": False, "fill_status": "mercado", "order_type": "market",
+        }
+        state["positions"] = [held]
+        closed = {"open": False, "exit": 100.0, "exit_reason": "tiempo", "exit_time": self.now, "r": -0.2, "stop_actual": 110.0}
+        with patch("seg_live.engine.manage_open", return_value=closed):
+            result = self._run(
+                [_signal("BTC", "MAJ_ICHI1H_SHORT", self.sig_time)],
+                state=state, dry_run=False,
+                codes={"BTC": {"exit_short": "SALIDA", "enter_short": "ENTRADA"}},
+                sender=lambda body, coin=None: None,
+            )
+        self.assertEqual([p["kind"] for p in result["payloads"]], ["exit"])
+        self.assertTrue(result["state"]["kill_latched"])
+
+    def test_peak_updates_only_on_live_closes(self):
+        state = empty_state()
+        pos = {"event_id": "e", "strategy": "S", "coin": "BTC", "side_name": "short",
+               "risk_usd": 1.05, "dry_run": True}
+        _book(state, pos, {"r": 5, "exit_reason": "tp", "exit_time": self.now}, self.cfg, [])
+        self.assertEqual(state["realized_usd"], 0)
+        self.assertEqual(state["peak_usd"], 0)
+        pos["dry_run"] = False
+        pos["event_id"] = "f"
+        _book(state, pos, {"r": 5, "exit_reason": "tp", "exit_time": self.now}, self.cfg, [])
+        self.assertAlmostEqual(state["realized_usd"], 5.25)
+        self.assertAlmostEqual(state["peak_usd"], 5.25)
+
+    def test_reset_rearms_from_the_current_level(self):
+        state = empty_state()
+        state["realized_usd"] = -10
+        state["peak_usd"] = 50
+        state["kill_latched"] = True
+        state["warn_dd_sent"] = True
+        state["kill_reason"] = "dd_pico"
+        apply_kill_reset(state, "nuevo", [])
+        self.assertFalse(state["kill_latched"])
+        self.assertEqual(state["peak_usd"], -10)
+        self.assertFalse(state["warn_dd_sent"])
+        self.assertEqual(state["kill_reason"], "")
+
+    def test_warn_once_per_drawdown(self):
+        state = empty_state()
+        state["peak_usd"] = 100
+        state["realized_usd"] = 100 - 45 * 1.05
+        logs = []
+        ensure_kill(state, {"risk_usd": 1.05, "warn_dd_r": -45, "kill_dd_r": -70}, logs, self.now)
+        ensure_kill(state, {"risk_usd": 1.05, "warn_dd_r": -45, "kill_dd_r": -70}, logs, self.now)
+        self.assertEqual(sum(1 for line in logs if line.startswith("aviso drawdown")), 1)
+        self.assertFalse(state["kill_latched"])
+
+    def test_kill_uses_usd_not_the_sum_of_trade_r(self):
+        state = empty_state()
+        state["peak_usd"] = 0
+        for eid, risk, r in (("a", 2.0, -10), ("b", 0.5, -10)):
+            _book(state, {"event_id": eid, "strategy": "S", "coin": "BTC", "side_name": "short",
+                          "risk_usd": risk, "dry_run": False},
+                  {"r": r, "exit_reason": "sl", "exit_time": self.now}, self.cfg, [])
+        dd = drawdown_r(state, {"risk_usd": 1.05})
+        self.assertAlmostEqual(state["realized_usd"], -25)
+        self.assertAlmostEqual(dd, -25 / 1.05)
+        self.assertNotAlmostEqual(dd, -20)
+
+    def test_live_r_includes_the_builder_fee(self):
+        paper = r_multiple(-1, 100, 102, 2, 2.0, "majors")
+        entry_fee, exit_fee = side_costs("majors", maker_entry=False)
+        live = r_multiple(-1, 100, 102, 2, 2.0, "majors", entry_fee=entry_fee, exit_fee=exit_fee)
+        self.assertAlmostEqual(paper - live, 0.0007 / 0.04)
+        maker_entry, _exit = side_costs("majors", maker_entry=True)
+        self.assertAlmostEqual(maker_entry, 0.00015 + 0.00035)
+
+    def test_wallet_blocks_a_second_entry_and_adopts_a_timeout(self):
+        sig = _signal("BTC", "MAJ_RV2_SHORT", self.sig_time)
+        codes = {"BTC": {"enter_short": "ENTRADA"}}
+        held = [{"coin": "BTC", "side_name": "short", "entry_px": 101.0, "size": 0.2}]
+        blocked = self._run([sig], dry_run=False, codes=codes, wallet=held, wallet_known=True, sender=lambda body, coin=None: None)
+        self.assertEqual(blocked["payloads"], [])
+        self.assertTrue(any("ya tiene la moneda" in line for line in blocked["logs"]))
+
+        def boom(body, coin=None):
+            raise RuntimeError("TimeoutError")
+
+        first = self._run([sig], dry_run=False, codes=codes, wallet=[], wallet_known=True, sender=boom)
+        self.assertEqual(first["state"]["positions"][0]["fill_status"], "incierto")
+        self.assertIn(sig["event_id"], first["state"]["sent"])
+        second = self._run(
+            [sig], state=first["state"], dry_run=False, codes=codes,
+            wallet=held, wallet_known=True, sender=boom,
+        )
+        self.assertEqual(second["payloads"], [])
+        self.assertEqual(second["state"]["positions"][0]["fill_status"], "confirmada")
+        self.assertAlmostEqual(second["state"]["positions"][0]["fill_entry"], 101.0)
+
+    def test_a_missing_fill_adds_no_r_and_a_held_coin_is_not_released(self):
+        pending = {
+            "event_id": "seg_v1:MAJ_RV2_SHORT:BTC:1",
+            "strategy": "MAJ_RV2_SHORT", "coin": "BTC", "side_name": "short",
+            "fill_status": "por_confirmar", "dry_run": False, "risk_usd": 1.05,
+            "tf": "1h", "segment": "majors",
+        }
+        state = empty_state()
+        state["positions"] = [pending]
+        missed = self._run([], state=state, wallet=[], wallet_known=True)
+        self.assertEqual(missed["state"]["positions"], [])
+        self.assertEqual(missed["state"]["realized_usd"], 0)
+        self.assertTrue(any("no cuenta R" in line for line in missed["logs"]))
+
+        held_pos = dict(pending)
+        held_pos["fill_status"] = "confirmada"
+        held_pos.update({
+            "segment": "majors", "tf": "1h", "exit_rule": "X2", "side": -1,
+            "signal_time": self.sig_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "entry": 100.0, "stop": 110.0, "atr": 5.0, "size": 0.2, "order_type": "market",
+        })
+        state = empty_state()
+        state["positions"] = [held_pos]
+        closed = {"open": False, "exit": 104.0, "exit_reason": "sl", "exit_time": self.now, "r": -1.0, "stop_actual": 104.0}
+        with patch("seg_live.engine.manage_open", return_value=closed):
+            kept = self._run(
+                [], state=state, wallet=[{"coin": "BTC", "side_name": "short", "entry_px": 100, "size": 0.2}],
+                wallet_known=True,
+            )
+        self.assertEqual(len(kept["state"]["positions"]), 1)
+        self.assertEqual(kept["state"]["realized_usd"], 0)
+        self.assertTrue(any("no se da por cerrada" in line for line in kept["logs"]))
 
 
 if __name__ == "__main__":

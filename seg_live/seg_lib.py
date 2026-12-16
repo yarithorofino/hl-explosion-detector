@@ -15,6 +15,8 @@ COST = {
 # Comisión base de Hyperliquid, sin el deslizamiento que COST suma por segmento.
 MAKER_FEE = 0.00015
 TAKER_FEE = 0.00045
+# Comisión del constructor de WunderTrading, por lado, encima de la de Hyperliquid.
+WT_BUILDER_FEE = 0.00035
 SLIP = {"majors": 0.0002, "midcaps": 0.0005, "memes": 0.0008, "commod": 0.0003}
 
 

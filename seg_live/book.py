@@ -6,7 +6,7 @@ stop antes que el objetivo, y la salida por tiempo en el cierre de la vela lími
 import numpy as np
 import pandas as pd
 
-from seg_live.seg_lib import COST, signals
+from seg_live.seg_lib import COST, MAKER_FEE, SLIP, TAKER_FEE, WT_BUILDER_FEE, signals
 from seg_live.spec import EXITS, START
 
 BAR_HOURS = {"1h": 1, "4h": 4}
@@ -74,11 +74,37 @@ def _walk(side, i, e, atr_i, ex, O, H, L, C):
     return None, None, None, float(stop)
 
 
-def r_multiple(side, entry, exit_px, atr_i, ksl, seg, cost=None):
-    """R del paper: dos lados de coste del segmento, sin funding."""
+def side_costs(seg, *, maker_entry):
+    """Coste vivo: taker o maker de HL, más 0,035 % del constructor por lado.
+
+    El deslizamiento del paper solo entra en las patas que cruzan el libro.
+    """
+    slip = SLIP[seg]
+    exit_fee = TAKER_FEE + WT_BUILDER_FEE + slip
+    if maker_entry:
+        entry_fee = MAKER_FEE + WT_BUILDER_FEE
+    else:
+        entry_fee = TAKER_FEE + WT_BUILDER_FEE + slip
+    return entry_fee, exit_fee
+
+
+def r_multiple(side, entry, exit_px, atr_i, ksl, seg, cost=None, entry_fee=None, exit_fee=None):
+    """R del paper: dos lados de coste del segmento, sin funding.
+
+    `entry_fee` y `exit_fee` sustituyen ese coste. El motor en vivo los pasa
+    con la comisión del constructor incluida. El paper no los pasa.
+    """
     sd = ksl * atr_i
-    c = COST[seg] if cost is None else cost
-    return (side * (exit_px / entry - 1) - 2 * c) / (sd / entry)
+    if entry_fee is None and exit_fee is None:
+        c = COST[seg] if cost is None else cost
+        entry_fee = exit_fee = c
+    else:
+        c = COST[seg] if cost is None else cost
+        if entry_fee is None:
+            entry_fee = c
+        if exit_fee is None:
+            exit_fee = c
+    return (side * (exit_px / entry - 1) - entry_fee - exit_fee) / (sd / entry)
 
 
 def simulate(sid, seg, tf, regla, side, filt, ex, coin, d, start=None):
@@ -214,8 +240,12 @@ def levels_from_entry(side, entry, atr_i, ex):
     }
 
 
-def manage_open(position, d):
-    """Aplica la caminata del paper a una posición nuestra. `d` son velas ya cerradas."""
+def manage_open(position, d, *, live_fees=False):
+    """Aplica la caminata del paper a una posición nuestra. `d` son velas ya cerradas.
+
+    Con `live_fees` el R resta también el 0,035 % por lado de WunderTrading.
+    Una entrada post-only usa la comisión maker en ese lado.
+    """
     times = d.index
     sig = pd.Timestamp(position["signal_time"])
     if sig.tzinfo is None:
@@ -239,6 +269,17 @@ def manage_open(position, d):
     bar = pd.Timedelta(hours=BAR_HOURS[position["tf"]])
     exit_t = times[k] + bar if reason == "tiempo" else times[k]
     ksl = EXITS[position["exit_rule"]][0]
+    if live_fees:
+        entry_fee, exit_fee = side_costs(
+            position["segment"],
+            maker_entry=position.get("order_type") == "best_bid_ask_limit",
+        )
+        r = r_multiple(
+            side, entry, float(x), atr_i, ksl, position["segment"],
+            entry_fee=entry_fee, exit_fee=exit_fee,
+        )
+    else:
+        r = r_multiple(side, entry, float(x), atr_i, ksl, position["segment"])
     return {
         "open": False,
         "exit": float(x),
@@ -246,5 +287,5 @@ def manage_open(position, d):
         "exit_time": exit_t,
         "exit_index": int(k),
         "stop_actual": stop_now,
-        "r": float(r_multiple(side, entry, float(x), atr_i, ksl, position["segment"])),
+        "r": float(r),
     }

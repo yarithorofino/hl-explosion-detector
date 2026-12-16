@@ -48,12 +48,14 @@ CHASE_WINDOW = pd.Timedelta(seconds=CHASE_ATTEMPTS * ATTEMPT_SECONDS)
 CHASE_FRACTION = 0.0025  # punto medio de 0,2%–0,3%
 
 CAPITAL_USD = 300.0
-RISK_PCT = 0.015
-RISK_USD = CAPITAL_USD * RISK_PCT  # 4,5 USDC por R
+RISK_PCT = 0.0035
+RISK_USD = CAPITAL_USD * RISK_PCT  # 1,05 USDC por R
 MAX_POSITIONS = 6
 MAX_LEVERAGE = 5.0
-KILL_R = -10.0
-MIN_NOTIONAL_USD = 10.0
+# El kill ya no es −10R desde el inicio. Se mide desde el máximo realizado.
+KILL_DD_R = -70.0
+WARN_DD_R = -45.0
+MIN_NOTIONAL_USD = 11.0
 
 
 def pilot_by_id():

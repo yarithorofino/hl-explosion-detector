@@ -4,7 +4,6 @@ El estado de la cuenta no filtra señales, salvo el tope de 6 posiciones, una po
 por moneda y el kill switch. Una repetición con el mismo estado no vuelve a enviar.
 """
 import json
-import math
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,17 +14,19 @@ from seg_live.book import BAR_HOURS, frame, levels_from_entry, manage_open, pend
 from seg_live.maker import chase_fill
 from seg_live.payloads import apply_pair, dumps, entry_payload, exit_payload
 from seg_live.schedule import bar_key
-from seg_live.sizing import size_position
+from seg_live.sizing import isolated_leverage, size_position
 from seg_live.spec import (
     CAPITAL_USD,
-    KILL_R,
+    KILL_DD_R,
     MAX_LEVERAGE,
     MAX_POSITIONS,
     MIN_NOTIONAL_USD,
     PILOT,
     RISK_PCT,
     SEGMENTS,
+    WARN_DD_R,
 )
+from seg_live.state_io import merge_into, migrate_state
 
 FRESH = pd.Timedelta(minutes=55)
 # Tres intentos de 40 s: las dos primeras velas de 1 minuto cubren la ventana.
@@ -39,11 +40,17 @@ def empty_state():
         "sent": {},
         "closed": [],
         "realized_r": 0.0,
+        "realized_usd": 0.0,
+        "peak_usd": 0.0,
         "baseline_r": 0.0,
         "dry_realized_r": 0.0,
         "kill_latched": False,
+        "kill_reason": "",
+        "kill_at": "",
+        "warn_dd_sent": False,
         "kill_reset_token": "",
         "dry_archived": [],
+        "bars_done": [],
     }
 
 
@@ -63,16 +70,25 @@ def _stamp(ts):
     return t.tz_convert("UTC")
 
 
+def _opt_float(cfg, key):
+    if not cfg or key not in cfg or cfg[key] is None:
+        return None
+    return float(cfg[key])
+
+
 def _cfg(cfg):
     cfg = cfg or {}
     capital = float(cfg.get("capital_usd", CAPITAL_USD))
     risk_pct = float(cfg.get("risk_pct", RISK_PCT))
+    kill_dd = _opt_float(cfg, "kill_dd_r")
+    warn_dd = _opt_float(cfg, "warn_dd_r")
     return {
         "capital_usd": capital,
         "risk_usd": float(cfg["risk_usd"]) if "risk_usd" in cfg else capital * risk_pct,
         "max_positions": int(cfg.get("max_positions", MAX_POSITIONS)),
         "max_leverage": float(cfg.get("max_leverage", MAX_LEVERAGE)),
-        "kill_r": float(cfg.get("kill_r", KILL_R)),
+        "kill_dd_r": KILL_DD_R if kill_dd is None else kill_dd,
+        "warn_dd_r": WARN_DD_R if warn_dd is None else warn_dd,
         "min_notional_usd": float(cfg.get("min_notional_usd", MIN_NOTIONAL_USD)),
         "amount_type": cfg.get("amount_type", "base"),
         "include_pair": bool(cfg.get("include_pair", False)),
@@ -149,28 +165,58 @@ def _book(state, position, result, cfg, logs):
             f"salida ensayo {position['strategy']} {position['coin']} {result['exit_reason']} R={r:.3f}"
         )
         return
+    pnl = float(row["pnl_usd"])
     state["realized_r"] = float(state.get("realized_r") or 0) + r
+    state["realized_usd"] = float(state.get("realized_usd") or 0) + pnl
+    peak = float(state.get("peak_usd") or 0)
+    if state["realized_usd"] > peak:
+        state["peak_usd"] = state["realized_usd"]
+        state["warn_dd_sent"] = False
     logs.append(
         f"salida {position['strategy']} {position['coin']} {result['exit_reason']} "
-        f"R={r:.3f} acumulado={state['realized_r']:.3f}"
+        f"R={r:.3f} acumulado={state['realized_r']:.3f} usd={state['realized_usd']:.2f}"
     )
-    ensure_kill(state, cfg, logs)
+    ensure_kill(state, cfg, logs, result.get("exit_time"))
 
 
 def _mark(state, key, kind, dry, now):
     state["sent"][key] = {"at": _iso(now), "kind": kind, "dry_run": bool(dry)}
 
 
-def ensure_kill(state, cfg, logs):
-    """Si el R realizado ya está en el tope, el pestillo queda echado aunque esta pasada no cierre nada."""
-    draw = float(state.get("realized_r") or 0) - float(state.get("baseline_r") or 0)
-    if draw <= cfg["kill_r"] and not state.get("kill_latched"):
-        state["kill_latched"] = True
+def drawdown_r(state, cfg):
+    """R desde el máximo realizado. El denominador es el R base de la config, no el de cada operación."""
+    risk = float(cfg["risk_usd"]) or 1.0
+    realized = float(state.get("realized_usd") or 0)
+    peak = float(state.get("peak_usd") or 0)
+    return (realized - peak) / risk
+
+
+def ensure_kill(state, cfg, logs, now=None):
+    """Pestillo si el realizado cae kill_dd_r desde su máximo. Un aviso, una vez, en warn_dd_r."""
+    realized = float(state.get("realized_usd") or 0)
+    peak = float(state.get("peak_usd") or 0)
+    if realized > peak:
+        state["peak_usd"] = realized
+        state["warn_dd_sent"] = False
+        peak = realized
+    dd = drawdown_r(state, cfg)
+    usd = realized - peak
+    warn = cfg.get("warn_dd_r")
+    if warn is not None and dd <= float(warn) and not state.get("warn_dd_sent"):
+        state["warn_dd_sent"] = True
         logs.append(
-            f"KILL SWITCH: R realizado {draw:.2f} llegó a {cfg['kill_r']:.0f}R "
-            f"({draw * cfg['risk_usd']:.2f} USDC desde el último rearme). "
-            "No se abren operaciones nuevas. Las abiertas siguen gestionándose. "
-            "Para reanudar hay que cambiar la variable SEG_KILL_RESET."
+            f"aviso drawdown {dd:.1f}R ({usd:.2f} USDC) desde el máximo de {peak:.2f} USDC. "
+            "Sin acción: las entradas siguen hasta el kill."
+        )
+    limit = cfg.get("kill_dd_r")
+    if limit is not None and dd <= float(limit) and not state.get("kill_latched"):
+        state["kill_latched"] = True
+        state["kill_reason"] = "dd_pico"
+        state["kill_at"] = _iso(now) if now is not None else ""
+        logs.append(
+            f"KILL SWITCH: drawdown {dd:.1f}R ({usd:.2f} USDC) desde el máximo "
+            f"llegó a {float(limit):.0f}R. No se abren operaciones nuevas. "
+            "Las abiertas siguen gestionándose. Para reanudar hay que cambiar SEG_KILL_RESET."
         )
 
 
@@ -180,11 +226,15 @@ def apply_kill_reset(state, token, logs):
         return
     state["kill_reset_token"] = token
     state["baseline_r"] = float(state.get("realized_r") or 0)
+    state["peak_usd"] = float(state.get("realized_usd") or 0)
+    state["warn_dd_sent"] = False
+    state["kill_reason"] = ""
+    state["kill_at"] = ""
     was = bool(state.get("kill_latched"))
     state["kill_latched"] = False
     if was:
         logs.append(
-            "Kill switch rearmado a mano. El contador de -10R vuelve a empezar desde el R ya realizado."
+            "Kill switch rearmado a mano. El máximo queda en el realizado actual."
         )
     else:
         logs.append("Token de rearme guardado. El kill switch no estaba activo.")
@@ -287,7 +337,10 @@ def collect_signals(frames, now, start=None):
 
 
 def _merge_saved_claims(state):
-    """Si otro proceso ya guardó esta vela, no se reenvía la entrada."""
+    """Si otro proceso ya guardó esta vela, no se reenvía la entrada.
+
+    `sent` se queda en dict. Una lista en disco se normaliza y se une, no se pisa.
+    """
     base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
     if not base:
         return
@@ -298,18 +351,63 @@ def _merge_saved_claims(state):
         disk = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return
-    if not isinstance(disk, dict):
+    merge_into(state, disk)
+
+
+def slot_key(strategy, coin, signal_time):
+    """Una entrada por estrategia, moneda y vela. No depende del formato del event_id."""
+    return f"{strategy}|{coin}|{_iso(signal_time)}"
+
+
+def send_uncertain(exc):
+    """Timeout o 5xx: el POST pudo ejecutarse. Un 4xx no."""
+    msg = str(exc).strip()
+    if msg.startswith("HTTP "):
+        try:
+            code = int(msg[5:].strip())
+        except ValueError:
+            return False
+        return 500 <= code <= 599
+    return msg in ("TimeoutError", "timeout") or "timed out" in msg.lower()
+
+
+def _wallet_hit(wallet, open_coins, coin, side_name=None):
+    """La posición si la wallet la tiene, False si se sabe que no, None si no hay lectura."""
+    if wallet is not None:
+        for pos in wallet:
+            if pos.get("coin") != coin:
+                continue
+            if side_name is None or pos.get("side_name") == side_name:
+                return pos
+        return False
+    if open_coins is not None:
+        return True if coin in open_coins else False
+    return None
+
+
+def _confirm_entries(state, wallet, open_coins, logs, wallet_known):
+    """La pasada siguiente: si la wallet no tiene la entrada, no cuenta R."""
+    if not wallet_known and wallet is None and open_coins is None:
         return
-    sent = list(state.get("sent") or [])
-    for item in disk.get("sent") or []:
-        if item not in sent:
-            sent.append(item)
-    state["sent"] = sent[-4000:]
-    done = list(state.get("bars_done") or [])
-    for item in disk.get("bars_done") or []:
-        if item not in done:
-            done.append(item)
-    state["bars_done"] = done[-240:]
+    if wallet_known and wallet is None and open_coins is None:
+        logs.append("sin lectura de la wallet; las entradas por confirmar siguen abiertas")
+        return
+    kept = []
+    for pos in state.get("positions") or []:
+        if pos.get("dry_run") or pos.get("fill_status") not in ("por_confirmar", "incierto"):
+            kept.append(pos)
+            continue
+        hit = _wallet_hit(wallet, open_coins, pos["coin"], pos.get("side_name"))
+        if hit:
+            pos["fill_status"] = "confirmada"
+            if isinstance(hit, dict) and hit.get("entry_px"):
+                pos["fill_entry"] = hit["entry_px"]
+            logs.append(f"entrada confirmada {pos['strategy']} {pos['coin']}")
+            kept.append(pos)
+        else:
+            pos["fill_status"] = "no_abierta"
+            logs.append(f"entrada no abierta {pos['strategy']} {pos['coin']}: no cuenta R")
+    state["positions"] = kept
 
 
 def run_once(
@@ -329,6 +427,8 @@ def run_once(
     start=None,
     guard_closes=None,
     open_coins=None,
+    wallet=None,
+    wallet_known=False,
 ):
     """Procesa salidas y, si caben, entradas. `sender` hace el POST; en ensayo no se llama.
 
@@ -338,24 +438,29 @@ def run_once(
         now = now.replace(tzinfo=timezone.utc)
     cfg = _cfg(config)
     state = state or empty_state()
-    state.setdefault("positions", [])
-    state.setdefault("sent", {})
-    state.setdefault("closed", [])
+    migrate_state(state)
     logs = []
     payloads = []
     fill_notes = []
     sz = sz or {}
 
     apply_kill_reset(state, kill_reset, logs)
-    ensure_kill(state, cfg, logs)
+    ensure_kill(state, cfg, logs, now)
+    _confirm_entries(state, wallet, open_coins, logs, wallet_known)
     archive_dry_positions(state, dry_run, logs)
     fill_notes.extend(classify_fills(state, minute_windows, logs, now))
 
-    def deliver(kind, event_key, body, coin):
+    def deliver(kind, event_key, body, coin, slot=None):
         redacted = dumps(body)
+
+        def remember(mark_kind, dry):
+            _mark(state, event_key, mark_kind, dry, now)
+            if slot and slot != event_key:
+                _mark(state, slot, mark_kind, dry, now)
+
         if dry_run:
             logs.append(f"DRY_RUN {kind} {redacted}")
-            _mark(state, event_key, kind, True, now)
+            remember(kind, True)
             payloads.append({"dry_run": True, "kind": kind, "event_id": event_key, "body": body})
             return True
         if sender is None:
@@ -366,10 +471,15 @@ def run_once(
         except Exception as exc:
             msg = str(exc)
             safe = msg if msg.startswith("HTTP ") and len(msg) <= 12 else exc.__class__.__name__
+            if kind == "entry" and send_uncertain(exc):
+                logs.append(f"envío incierto {safe}: se comprueba la wallet en la pasada siguiente")
+                remember("entry_incierto", False)
+                payloads.append({"dry_run": False, "kind": kind, "event_id": event_key, "body": body, "uncertain": True})
+                return "uncertain"
             logs.append(f"fallo al enviar {kind}: {safe}")
             return False
         logs.append(f"enviado {kind} {redacted}")
-        _mark(state, event_key, kind, False, now)
+        remember(kind, False)
         payloads.append({"dry_run": False, "kind": kind, "event_id": event_key, "body": body})
         return True
 
@@ -380,7 +490,10 @@ def run_once(
             logs.append(f"sin velas para gestionar {pos['strategy']} {pos['coin']}")
             still_open.append(pos)
             continue
-        result = manage_open(pos, d)
+        if pos.get("fill_status") in ("incierto", "por_confirmar"):
+            still_open.append(pos)
+            continue
+        result = manage_open(pos, d, live_fees=not pos.get("dry_run"))
         if result is None or result.get("open"):
             if result and result.get("stop_actual") is not None:
                 pos["stop_actual"] = result["stop_actual"]
@@ -388,16 +501,42 @@ def run_once(
             continue
         exit_key = pos["event_id"] + ":exit"
         reason = result["exit_reason"]
+        from seg_guard.decide import guard_already_closed
+        already = guard_already_closed(guard_closes, pos)
+        holds = None
+        if not pos.get("dry_run"):
+            holds = _wallet_hit(wallet, open_coins, pos["coin"], pos.get("side_name"))
+        if holds:
+            if already:
+                logs.append(
+                    f"el vigilante ya pidió el cierre {pos['strategy']} {pos['coin']}; "
+                    "la wallet sigue, no se libera"
+                )
+            elif reason == "tiempo" and exit_key not in state["sent"]:
+                code = _code(codes, pos["coin"], _kind(pos["side"], "exit"))
+                if code or dry_run:
+                    body = exit_payload(code or "DRY", size=pos["size"], amount_type=cfg["amount_type"])
+                    apply_pair(body, pos["coin"], cfg)
+                    deliver("exit", exit_key, body, pos["coin"])
+                    logs.append(
+                        f"salida por tiempo enviada {pos['strategy']} {pos['coin']}; "
+                        "la wallet sigue, no se libera"
+                    )
+                else:
+                    logs.append(
+                        f"salida por tiempo {pos['strategy']} {pos['coin']} sin código; "
+                        "la wallet sigue, no se libera"
+                    )
+            else:
+                logs.append(
+                    f"la wallet sigue con {pos['strategy']} {pos['coin']}; no se da por cerrada"
+                )
+            still_open.append(pos)
+            continue
         if exit_key in state["sent"]:
             _book(state, pos, result, cfg, logs)
             continue
-        from seg_guard.decide import guard_already_closed
-        already = guard_already_closed(guard_closes, pos)
-        flat = (
-            not pos.get("dry_run")
-            and open_coins is not None
-            and pos["coin"] not in open_coins
-        )
+        flat = holds is False
         if already or flat:
             why = "el vigilante ya pidió el cierre" if already else "la wallet ya no tiene la posición"
             logs.append(f"{why} {pos['strategy']} {pos['coin']}; no se reenvía")
@@ -458,9 +597,21 @@ def run_once(
     for sig in signals:
         eid = sig["event_id"]
         label = f"{sig['strategy']} {sig['coin']}"
-        if eid in state["sent"] or any(p["event_id"] == eid for p in state["positions"]):
+        slot = slot_key(sig["strategy"], sig["coin"], sig["signal_time"])
+        if (
+            eid in state["sent"]
+            or slot in state["sent"]
+            or any(p["event_id"] == eid for p in state["positions"])
+        ):
             logs.append(f"salto {label}: señal ya registrada")
             continue
+        if not dry_run and (wallet_known or open_coins is not None):
+            if wallet_known and wallet is None and open_coins is None:
+                logs.append(f"salto {label}: no se pudo leer la wallet")
+                continue
+            if _wallet_hit(wallet, open_coins, sig["coin"]):
+                logs.append(f"salto {label}: la wallet ya tiene la moneda")
+                continue
         if sig["coin"] in occupied:
             logs.append(f"salto {label}: ya hay una posición en la moneda")
             continue
@@ -474,15 +625,20 @@ def run_once(
             continue
         lv = levels_from_entry(sig["side"], entry, sig["atr"], sig["exit_rule"])
         meta = sz.get(sig["coin"]) or {}
+        stop_frac = abs(lv["entry"] - lv["stop"]) / lv["entry"] if lv["entry"] else 0
+        lev = isolated_leverage(stop_frac, meta.get("maxLeverage"), cfg["max_leverage"])
+        if lev is None:
+            logs.append(f"salto {label}: la liquidación quedaría antes del stop")
+            continue
         sized, why = size_position(
             lv["entry"],
             lv["stop"],
             risk_usd=cfg["risk_usd"],
             capital_usd=cfg["capital_usd"],
-            max_leverage=cfg["max_leverage"],
+            max_leverage=lev,
             sz_decimals=meta.get("szDecimals", 0),
             min_notional=cfg["min_notional_usd"],
-            coin_max_leverage=meta.get("maxLeverage"),
+            coin_max_leverage=lev,
         )
         if sized is None:
             logs.append(f"salto {label}: no se puede dimensionar ({why})")
@@ -499,8 +655,6 @@ def run_once(
         if not dry_run and not code:
             logs.append(f"salto {label}: falta el código de acción en WT_ACTION_CODES")
             continue
-        lev = int(math.floor(sized["leverage_cap"]))
-        lev = min(125, max(1, lev))
         body, notes = entry_payload(
             code or "DRY",
             side=sig["side"],
@@ -517,7 +671,8 @@ def run_once(
         apply_pair(body, sig["coin"], cfg)
         for note in notes:
             logs.append(f"aviso webhook {label}: {note}")
-        if not deliver("entry", eid, body, sig["coin"]):
+        sent_how = deliver("entry", eid, body, sig["coin"], slot=slot)
+        if not sent_how:
             continue
         close_t = _stamp(sig["signal_time"]) + pd.Timedelta(hours=BAR_HOURS[sig["tf"]])
         pos = {
@@ -538,13 +693,17 @@ def run_once(
             "size": sized["size"],
             "risk_usd": sized["risk_usd"],
             "notional": sized["notional"],
-            "leverage": sized["leverage"],
+            "leverage": lev,
             "order_type": execution["order_type"],
             "after_max_attempts": execution["after_max_attempts"],
             "chase": execution["max_chase_distance"],
             "signal_close": float(d.c.iloc[-1]),
             "dry_run": bool(dry_run),
-            "fill_status": "mercado" if execution["order_type"] == "market" else "pendiente",
+            "fill_status": (
+                ("mercado" if execution["order_type"] == "market" else "pendiente")
+                if dry_run else
+                ("incierto" if sent_how == "uncertain" else "por_confirmar")
+            ),
         }
         state["positions"].append(pos)
         occupied.add(sig["coin"])
@@ -563,10 +722,12 @@ def run_once(
         state["bars_done"] = hechos[-240:]
     if state.get("kill_latched"):
         logs.append("estado: KILL SWITCH ACTIVO")
-    draw = float(state.get("realized_r") or 0) - float(state.get("baseline_r") or 0)
+    dd = drawdown_r(state, cfg)
+    dd_usd = float(state.get("realized_usd") or 0) - float(state.get("peak_usd") or 0)
     logs.append(
         f"resumen abiertas={len(state['positions'])} R_vivo={float(state.get('realized_r') or 0):.3f} "
-        f"R_desde_rearme={draw:.3f} R_ensayo={float(state.get('dry_realized_r') or 0):.3f} "
+        f"dd_pico_R={dd:.2f} dd_pico_usd={dd_usd:.2f} "
+        f"R_ensayo={float(state.get('dry_realized_r') or 0):.3f} "
         f"dry_run={'sí' if dry_run else 'no'} pausa={'sí' if paused else 'no'}"
     )
     _prune(state)
