@@ -1331,14 +1331,14 @@ class ActionsClaimTests(unittest.TestCase):
         )
         return work
 
-    def _pass(self, work, base, run_id, now, sig, close, frame):
+    def _pass(self, work, base, run_id, now, sig, close, frame, anchor="2026-12-14T13:00:00Z"):
         alerts = []
 
         def fake(frames, close_time, start=None, index=None):
             return [sig] if _iso(close_time) == close else []
 
         state = empty_state()
-        state["bars_done"] = ["2026-12-14T13:00:00Z"]
+        state["bars_done"] = [anchor]
         with patch.dict(os.environ, {
             "GITHUB_ACTIONS": "true",
             "GITHUB_RUN_ID": run_id,
@@ -1359,13 +1359,57 @@ class ActionsClaimTests(unittest.TestCase):
                 )
         return result, alerts
 
+    def _clock(self):
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        if now.minute < 10:
+            now = now.replace(minute=10)
+        close = (now.replace(minute=0, second=0) - timedelta(hours=1))
+        sig_time = close - timedelta(hours=1)
+        anchor = (close - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return now, close.strftime("%Y-%m-%dT%H:%M:%SZ"), sig_time, anchor
+
+    def _push_state_as_is(self, work, text):
+        """Sube el JSON tal cual, sin el merge que devolvería la reserva fresca."""
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+        blob_path = work / "caduca-state.json"
+        blob_path.write_text(text, encoding="utf-8")
+        blob = subprocess.check_output(
+            ["git", "hash-object", "-w", str(blob_path)], cwd=work, text=True,
+        ).strip()
+        parent = subprocess.check_output(
+            ["git", "rev-parse", "refs/remotes/origin/detector-state"], cwd=work, text=True,
+        ).strip()
+        index = work / "caduca.index"
+        env["GIT_INDEX_FILE"] = str(index)
+        subprocess.run(["git", "read-tree", parent], cwd=work, env=env, check=True)
+        subprocess.run(
+            ["git", "update-index", "--add", "--cacheinfo", f"100644,{blob},seg_live/state.json"],
+            cwd=work, env=env, check=True,
+        )
+        tree = subprocess.check_output(["git", "write-tree"], cwd=work, env=env, text=True).strip()
+        commit = subprocess.check_output(
+            ["git", "commit-tree", tree, "-p", parent, "-m", "caduca"],
+            cwd=work, env=env, text=True,
+        ).strip()
+        subprocess.run(
+            ["git", "push", "origin", f"{commit}:refs/heads/detector-state"],
+            cwd=work, env=env, check=True,
+        )
+        index.unlink(missing_ok=True)
+        blob_path.unlink(missing_ok=True)
+
     def test_actions_claim_sends_once_across_two_clones(self):
-        now = datetime(2026, 12, 14, 15, 10, tzinfo=timezone.utc)
-        sig = _signal("BTC", "MAJ_RV2_SHORT", pd.Timestamp("2026-12-14 13:00", tz="UTC"))
+        now, close, sig_time, anchor = self._clock()
+        sig = _signal("BTC", "MAJ_RV2_SHORT", pd.Timestamp(sig_time))
         sig["exit_rule"] = "X2"
-        idx = pd.DatetimeIndex([sig["signal_time"]], tz="UTC")
+        idx = pd.DatetimeIndex([pd.Timestamp(sig_time)], tz="UTC")
         frame = pd.DataFrame({"o": [100.0], "h": [100.0], "l": [100.0], "c": [100.0], "v": [1.0]}, index=idx)
-        close = "2026-12-14T14:00:00Z"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "a").mkdir()
@@ -1378,11 +1422,50 @@ class ActionsClaimTests(unittest.TestCase):
                 ["git", "remote", "set-url", "origin", str(subprocess_env_remote)],
                 check=True, cwd=work_b,
             )
-            first, _alerts = self._pass(work_a, work_a / "base", "run-a", now, sig, close, frame)
-            second, _alerts_b = self._pass(work_b, work_b / "base", "run-b", now, sig, close, frame)
+            first, _alerts = self._pass(work_a, work_a / "base", "run-a", now, sig, close, frame, anchor)
+            second, _alerts_b = self._pass(work_b, work_b / "base", "run-b", now, sig, close, frame, anchor)
         self.assertEqual(len(first["payloads"]), 1)
         self.assertEqual(second["payloads"], [])
         self.assertTrue(any("reservada" in line for line in second["logs"]))
+        self.assertFalse(any(a.get("reason") == "reservada" for a in _alerts_b))
+
+    def test_an_expired_claim_is_taken_after_the_ttl(self):
+        from seg_live.engine import claim_entry, slot_key
+        now, close, sig_time, anchor = self._clock()
+        sig = _signal("BTC", "MAJ_RV2_SHORT", pd.Timestamp(sig_time))
+        sig["exit_rule"] = "X2"
+        idx = pd.DatetimeIndex([pd.Timestamp(sig_time)], tz="UTC")
+        frame = pd.DataFrame({"o": [100.0], "h": [100.0], "l": [100.0], "c": [100.0], "v": [1.0]}, index=idx)
+        slot = slot_key(sig["strategy"], sig["coin"], sig["signal_time"])
+        with tempfile.TemporaryDirectory() as tmp:
+            work = self._repo(Path(tmp))
+            base = work / "base"
+            env = {
+                "GITHUB_ACTIONS": "true",
+                "GITHUB_RUN_ID": "run-muerta",
+                "SEG_LIVE_BASE": str(base),
+                "SEG_LIVE_ROOT": str(work),
+            }
+            state = empty_state()
+            with patch.dict(os.environ, env):
+                self.assertEqual(claim_entry(state, slot, sig["event_id"], now), "ok")
+            early, early_alerts = self._pass(
+                work, base, "run-siguiente", now, sig, close, frame, anchor,
+            )
+            disk = json.loads((base / "state.json").read_text(encoding="utf-8"))
+            # La caducidad se mide con el reloj real del merge, no con el `now` simulado.
+            disk["claims"][slot]["at"] = (
+                datetime.now(timezone.utc) - timedelta(minutes=20)
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            raw = json.dumps(disk) + "\n"
+            (base / "state.json").write_text(raw, encoding="utf-8")
+            self._push_state_as_is(work, raw)
+            late, _late_alerts = self._pass(
+                work, base, "run-viva", now, sig, close, frame, anchor,
+            )
+        self.assertEqual(early["payloads"], [])
+        self.assertFalse(any(a.get("reason") == "reservada" for a in early_alerts))
+        self.assertEqual(len(late["payloads"]), 1)
 
     def test_a_failed_claim_push_does_not_close_the_hour(self):
         now = datetime(2026, 12, 14, 15, 10, tzinfo=timezone.utc)
@@ -1429,6 +1512,314 @@ class ActionsClaimTests(unittest.TestCase):
         self.assertNotIn("2026-12-14T14:00:00Z", first["state"]["bars_done"])
         self.assertEqual(sum(1 for a in alerts if a.get("reason") == "envio"), 1)
         self.assertEqual(second["payloads"], [])
+
+
+class MarketAndFetchTests(unittest.TestCase):
+    def test_midcap_keeps_the_1h_open_and_a_wick_inside_the_4h_bar(self):
+        from seg_live.engine import _paper_already_closed, _planned_entry
+        from seg_live.run import build_market, needed_tfs
+        self.assertIn("1h", needed_tfs()["midcaps"])
+        idx = pd.date_range("2026-09-01", periods=1600, freq="h", tz="UTC")
+        df = pd.DataFrame({
+            "o": np.full(1600, 100.0),
+            "h": np.full(1600, 101.0),
+            "l": np.full(1600, 99.0),
+            "c": np.full(1600, 100.0),
+            "v": np.full(1600, 1.0),
+        }, index=idx)
+        closes = idx[idx.hour == 12]
+        target = closes[-3]
+        df.loc[target, "o"] = 110.0
+        df.loc[target + pd.Timedelta(hours=1), "h"] = 130.0
+        now = idx[-1] + pd.Timedelta(hours=2)
+        with patch("seg_live.hl.candles", return_value=df), \
+                patch("seg_live.hl.funding_8h", return_value=pd.Series(dtype=float)):
+            frames, _forming, errors = build_market(now.to_pydatetime())
+        self.assertIn("1h", frames["AVAX"])
+        self.assertIn("4h", frames["AVAX"])
+        sig = _signal("AVAX", "MID_ICHI_SHORT", target - pd.Timedelta(hours=4), tf="4h")
+        sig["atr"] = 1.0
+        sig["exit_rule"] = "X1"
+        planned = _planned_entry(sig, frames)
+        self.assertAlmostEqual(planned, 110.0)
+        self.assertNotAlmostEqual(planned, 100.0)
+        self.assertTrue(_paper_already_closed(sig, frames, planned))
+        self.assertTrue(errors == [] or "AVAX" not in "".join(errors))
+
+    def test_expired_remote_claim_loses_to_a_newer_local_one(self):
+        from seg_live.state_io import pick_claim
+        now = datetime(2026, 12, 16, 18, 0, tzinfo=timezone.utc)
+        remote = {"run": "muerta", "event_id": "e1", "at": "2026-12-16T17:30:00Z"}
+        local = {"run": "viva", "event_id": "e1", "at": "2026-12-16T17:55:00Z"}
+        self.assertEqual(pick_claim(remote, local, {}, now)["run"], "viva")
+        fresh = {"run": "muerta", "event_id": "e1", "at": "2026-12-16T17:50:00Z"}
+        self.assertEqual(pick_claim(fresh, local, {}, now)["run"], "muerta")
+        self.assertEqual(pick_claim(remote, local, {"e1": {}}, now)["run"], "muerta")
+
+    def test_fetch_failure_does_not_return_the_old_tip(self):
+        src = (Path(__file__).resolve().parent / "scripts" / "seg_live_save_state.sh").read_text(encoding="utf-8")
+        start = src.index("fetch_tip()")
+        end = src.index("\n}", start)
+        func = src[start:end + 2]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            subprocess.run(["git", "init", "-b", "detector-state", str(repo)], check=True)
+            (repo / "seg_live").mkdir()
+            (repo / "seg_live" / "state.json").write_text("{}\n", encoding="utf-8")
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            subprocess.run(["git", "add", "-A"], check=True, cwd=repo)
+            subprocess.run(["git", "commit", "-m", "tip"], check=True, cwd=repo, env=env)
+            subprocess.run(["git", "update-ref", "refs/remotes/origin/detector-state", "HEAD"], check=True, cwd=repo)
+            subprocess.run(["git", "remote", "add", "origin", str(Path(tmp) / "no-existe.git")], check=True, cwd=repo)
+            script = func + """
+if parent=$(fetch_tip); then
+  echo "TIP $parent"
+  exit 3
+fi
+echo OK
+"""
+            result = subprocess.run(["bash", "-c", script], cwd=repo, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK", result.stdout)
+        self.assertNotIn("TIP ", result.stdout)
+
+
+class PaceAndWalletTests(unittest.TestCase):
+    def test_candle_pass_fits_inside_the_engine_timeout(self):
+        from seg_live.pace import CANDLE_BUDGET, candle_page_weights, candle_weight, pass_elapsed
+        from seg_live.spec import START, WARMUP_HOURS, all_coins
+        self.assertEqual(candle_weight(0), 20)
+        self.assertEqual(candle_weight(60), 21)
+        self.assertEqual(candle_weight(3000), 70)
+        now = pd.Timestamp("2026-12-16 19:06", tz="UTC")
+        start_ms = int((START - pd.Timedelta(hours=WARMUP_HOURS)).timestamp() * 1000)
+        end_ms = int(now.timestamp() * 1000) + 3_600_000
+        pages = candle_page_weights(start_ms, end_ms)
+        self.assertGreaterEqual(len(pages), 2)
+        weights = pages * len(all_coins())
+        elapsed, pace = pass_elapsed(weights)
+        self.assertEqual(len(all_coins()), 31)
+        self.assertLess(elapsed, 600)
+        self.assertGreater(elapsed, 60)
+        for t, _w in pace.grants:
+            used = sum(w for ts, w in pace.grants if 0 <= t - ts < 60)
+            self.assertLessEqual(used, CANDLE_BUDGET)
+
+    def test_429_retries_with_retry_after_and_hides_the_body(self):
+        import io
+        import urllib.error
+        from seg_live import hl
+        from seg_live.pace import InfoError, PACE
+        PACE.events.clear()
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        calls = {"n": 0}
+
+        def fake(req, timeout=30):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise urllib.error.HTTPError(
+                    "https://api.hyperliquid.xyz/info",
+                    429,
+                    "Too Many",
+                    {"Retry-After": "7"},
+                    io.BytesIO(b"cuerpo-secreto-no-loguear"),
+                )
+            return Resp(b'{"ok": 1}')
+
+        slept = []
+        body = {
+            "type": "candleSnapshot",
+            "req": {"coin": "BTC", "interval": "1h", "startTime": 0, "endTime": 3_600_000},
+        }
+        with patch("seg_live.hl.time.sleep", lambda s: slept.append(s)), \
+                patch("urllib.request.urlopen", fake):
+            out = hl.post(body, attempts=4)
+        self.assertEqual(out, {"ok": 1})
+        self.assertEqual(slept, [7, 7])
+
+        def always(req, timeout=30):
+            raise urllib.error.HTTPError(
+                "https://api.hyperliquid.xyz/info",
+                429,
+                "Too Many",
+                {"Retry-After": "3"},
+                io.BytesIO(b"cuerpo-secreto-no-loguear 0xWALLET"),
+            )
+
+        with patch("seg_live.hl.time.sleep", lambda s: None), \
+                patch("urllib.request.urlopen", always):
+            with self.assertRaises(InfoError) as ctx:
+                hl.post({"type": "clearinghouseState", "user": "0xWALLET"}, attempts=2)
+        self.assertEqual(str(ctx.exception), "HTTP 429 clearinghouseState")
+        self.assertNotIn("cuerpo-secreto", str(ctx.exception))
+        self.assertNotIn("0xWALLET", str(ctx.exception))
+        self.assertNotIn("http", str(ctx.exception))
+
+    def test_wallet_is_read_before_candles_and_retried(self):
+        import io
+        from contextlib import redirect_stdout
+        from seg_guard.levels import DEFAULT_WALLET
+        from seg_live.pace import InfoError
+        from seg_live.run import load_wallet, prepare_pass
+        calls = {"n": 0}
+
+        def boom(addr):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise InfoError(429, "clearinghouseState", retry_after=9)
+            return [{"coin": "BTC"}], {"BTC": 1.0}
+
+        slept = []
+        with patch("seg_live.run.read_account", boom):
+            pos, _marks = load_wallet(sleep=slept.append)
+        self.assertEqual(slept, [9.0, 9.0])
+        self.assertEqual(pos[0]["coin"], "BTC")
+
+        order = []
+
+        def lw():
+            order.append("wallet")
+            return [], {}
+
+        def bm(now):
+            order.append("velas")
+            return {}, {}, []
+
+        def mw(state, now):
+            order.append("minutos")
+            return {}
+
+        state = empty_state()
+        state["positions"] = [{"fill_status": "pendiente", "event_id": "e", "coin": "BTC"}]
+        now = datetime(2026, 12, 16, 14, 6, tzinfo=timezone.utc)
+        with patch("seg_live.run.load_wallet", lw), \
+                patch("seg_live.run.build_market", bm), \
+                patch("seg_live.run.minute_windows", mw):
+            prepare_pass(now, state)
+        self.assertEqual(order, ["wallet", "velas", "minutos"])
+
+        def down(addr):
+            raise InfoError(500, "clearinghouseState")
+
+        buf = io.StringIO()
+        slept.clear()
+        with patch("seg_live.run.read_account", down), redirect_stdout(buf):
+            pos, marks = load_wallet(sleep=slept.append)
+        self.assertIsNone(pos)
+        self.assertEqual(marks, {})
+        self.assertEqual(slept, [2.0, 5.0, 10.0])
+        text = buf.getvalue()
+        self.assertIn("HTTP 500 clearinghouseState", text)
+        self.assertNotIn(DEFAULT_WALLET, text)
+        self.assertNotIn("http", text)
+
+    def test_guard_logs_the_http_code_and_endpoint(self):
+        import io
+        from contextlib import redirect_stdout
+        from seg_guard.watch import cycle
+        from seg_live.pace import InfoError
+
+        def reader():
+            raise InfoError(429, "clearinghouseState")
+
+        buf = io.StringIO()
+        with patch("seg_guard.watch.step", return_value=[]), \
+                patch("seg_guard.watch.handle"), \
+                redirect_stdout(buf):
+            cycle(
+                datetime(2026, 12, 16, 14, 6, tzinfo=timezone.utc),
+                {},
+                dry_run=True,
+                codes={},
+                wallet_reader=reader,
+                pilot={},
+            )
+        text = buf.getvalue()
+        self.assertIn("HTTP 429 clearinghouseState", text)
+        self.assertNotIn("http://", text)
+        self.assertNotIn("0x", text)
+
+    def test_unread_wallet_does_not_close_the_signal(self):
+        now = datetime(2026, 12, 16, 12, 10, tzinfo=timezone.utc)
+        sig_time = pd.Timestamp(now - timedelta(hours=1, minutes=3))
+        sig = _signal("BTC", "MAJ_RV2_SHORT", sig_time)
+        frame = _bar(sig_time, 100.0)
+        codes = {"BTC": {"enter_short": "ENTRADA"}}
+        alerts = []
+        hour = "2026-12-16T12:00:00Z"
+
+        def once(wallet, state):
+            with patch("seg_live.engine.collect_signals", return_value=[sig]):
+                return run_once(
+                    frames={"BTC": {"1h": frame}},
+                    forming=None,
+                    now=now,
+                    state=state,
+                    dry_run=False,
+                    codes=codes,
+                    sz={"BTC": {"szDecimals": 5, "maxLeverage": 40}},
+                    sender=lambda body, coin=None: None,
+                    config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+                    wallet=wallet,
+                    wallet_known=True,
+                    marks={"BTC": 100.0},
+                    alerter=alerts.append,
+                )
+
+        first = once(None, empty_state())
+        self.assertEqual(first["payloads"], [])
+        self.assertNotIn(hour, first["state"]["bars_done"])
+        self.assertEqual(sum(1 for a in alerts if a.get("reason") == "sin_wallet"), 1)
+        second = once(None, first["state"])
+        self.assertEqual(second["payloads"], [])
+        self.assertNotIn(hour, second["state"]["bars_done"])
+        self.assertEqual(sum(1 for a in alerts if a.get("reason") == "sin_wallet"), 1)
+        third = once([], second["state"])
+        self.assertEqual(len(third["payloads"]), 1)
+        self.assertIn(hour, third["state"]["bars_done"])
+
+    def test_wallet_failure_past_two_hours_is_one_missed_alert(self):
+        now = datetime(2026, 12, 16, 15, 10, tzinfo=timezone.utc)
+        sig = _signal("BTC", "MAJ_RV2_SHORT", pd.Timestamp("2026-12-16 11:00", tz="UTC"))
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T11:00:00Z", "2026-12-16T13:00:00Z"]
+        state["notices"] = {
+            f"sin_wallet:{sig['event_id']}": {
+                "at": "2026-12-16T12:10:00Z", "type": "signal_skipped", "reason": "sin_wallet",
+            },
+        }
+        alerts = []
+
+        def fake(frames, close_time, start=None, index=None):
+            return [sig] if _iso(close_time) == "2026-12-16T12:00:00Z" else []
+
+        with patch("seg_live.engine.signals_on_close", side_effect=fake):
+            result = run_once(
+                frames={"BTC": {"1h": _bar(sig["signal_time"])}},
+                forming=None,
+                now=now,
+                state=state,
+                dry_run=True,
+                alerter=alerts.append,
+                config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+            )
+        missed = [a for a in alerts if a.get("type") == "signal_missed" and a.get("reason") == "sin_wallet"]
+        self.assertEqual(len(missed), 1)
+        self.assertFalse(any(a.get("type") == "hour_gap" for a in alerts))
+        self.assertIn("2026-12-16T12:00:00Z", result["state"]["bars_done"])
 
 
 if __name__ == "__main__":

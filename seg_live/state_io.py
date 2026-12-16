@@ -5,7 +5,11 @@ Al guardar se une con el estado que ya está en el padre del commit.
 """
 import json
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+# La misma cadencia que CLAIM_TTL del motor: 15 minutos.
+CLAIM_TTL_SECONDS = 15 * 60
 
 
 def normalize_sent(sent):
@@ -71,6 +75,50 @@ def migrate_state(state):
     return state
 
 
+def _parse_at(value):
+    if not value:
+        return None
+    text = str(value).replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def pick_claim(remote, local, sent, now=None):
+    """El remoto gana, salvo si caducó y el evento no se envió: entonces manda el más nuevo."""
+    if remote is None:
+        return local
+    if local is None:
+        return remote
+    sent = sent or {}
+    eid = remote.get("event_id") or local.get("event_id")
+    if eid and eid in sent:
+        return remote
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    remote_at = _parse_at(remote.get("at"))
+    local_at = _parse_at(local.get("at"))
+    expired = remote_at is not None and (now - remote_at) >= timedelta(seconds=CLAIM_TTL_SECONDS)
+    if expired and not (eid and eid in sent):
+        if local_at is not None and (remote_at is None or local_at >= remote_at):
+            return local
+    return remote
+
+
+def merge_claim_maps(remote_map, local_map, sent, now=None):
+    out = {}
+    for key in set(remote_map or {}) | set(local_map or {}):
+        chosen = pick_claim((remote_map or {}).get(key), (local_map or {}).get(key), sent, now)
+        if chosen is not None:
+            out[key] = chosen
+    return out
+
+
 def merge_into(state, disk):
     """Trae al estado en memoria lo que otro proceso ya guardó, sin tirar lo local."""
     migrate_state(state)
@@ -87,10 +135,9 @@ def merge_into(state, disk):
     for key, value in (disk.get("notices") or {}).items():
         notices.setdefault(key, value)
     state["notices"] = notices
-    claims = dict(disk.get("claims") or {})
-    for key, value in (state.get("claims") or {}).items():
-        claims.setdefault(key, value)
-    state["claims"] = claims
+    state["claims"] = merge_claim_maps(
+        disk.get("claims"), state.get("claims"), state.get("sent"),
+    )
     ids = {p.get("event_id") for p in state.get("positions") or []}
     for pos in disk.get("positions") or []:
         if not isinstance(pos, dict):
@@ -128,10 +175,7 @@ def merge_live(local, remote):
     notices = dict(remote.get("notices") or {})
     notices.update(local.get("notices") or {})
     out["notices"] = notices
-    claims = dict(remote.get("claims") or {})
-    for key, value in (local.get("claims") or {}).items():
-        claims.setdefault(key, value)
-    out["claims"] = claims
+    out["claims"] = merge_claim_maps(remote.get("claims"), local.get("claims"), sent)
     out["positions"] = kept
     out["closed"] = list(closed.values())[-500:]
     if closed:

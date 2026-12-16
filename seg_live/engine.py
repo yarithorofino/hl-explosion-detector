@@ -27,7 +27,7 @@ from seg_live.spec import (
     SEGMENTS,
     WARN_DD_R,
 )
-from seg_live.state_io import merge_into, migrate_state
+from seg_live.state_io import CLAIM_TTL_SECONDS, merge_into, migrate_state
 
 FRESH = pd.Timedelta(minutes=55)
 # Una vela de señal que cerró hace más de esto ya no se recupera.
@@ -38,7 +38,7 @@ LOOKBACK_HOURS = 48
 # (tpx/ksl del preset). X1 diseña 1:1; un suelo de 2 lo descartaría siempre.
 RR_KEEP = 0.75
 # Una reserva que no llegó a guardar el envío se puede tomar pasados estos minutos.
-CLAIM_TTL = pd.Timedelta(minutes=15)
+CLAIM_TTL = pd.Timedelta(seconds=CLAIM_TTL_SECONDS)
 # Estos descartes se anotan en el registro y no disparan el webhook.
 LOG_ONLY_REASONS = frozenset({"ocupada", "max_positions", "pausa", "kill"})
 # Tres intentos de 40 s: las dos primeras velas de 1 minuto cubren la ventana.
@@ -681,8 +681,14 @@ def claim_entry(state, slot, eid, now):
     ):
         return "taken"
     resume = bool(existing and existing.get("run") == run_id and existing.get("event_id") == eid)
+    steal = bool(
+        existing
+        and existing.get("event_id") == eid
+        and existing.get("run") not in (None, run_id)
+        and not _claim_fresh(existing, now)
+    )
     base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
-    if base and not _take_file(base, slot, run_id, now, resume=resume):
+    if base and not _take_file(base, slot, run_id, now, resume=resume, steal=steal):
         return "taken"
     state.setdefault("claims", {})[slot] = {"run": run_id, "event_id": eid, "at": _iso(now)}
     if os.environ.get("GITHUB_ACTIONS") == "true":
@@ -706,7 +712,7 @@ def claim_entry(state, slot, eid, now):
     return "ok"
 
 
-def _take_file(base, slot, run_id, now, resume=False):
+def _take_file(base, slot, run_id, now, resume=False, steal=False):
     """True si el fichero local queda a nuestro nombre.
 
     Uno fresco no se pisa, ni siquiera si el id de la pasada coincide: dos
@@ -715,6 +721,11 @@ def _take_file(base, slot, run_id, now, resume=False):
     """
     path = _claim_path(base, slot)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and steal:
+        try:
+            path.unlink()
+        except OSError:
+            return False
     if path.exists():
         try:
             owner = path.read_text(encoding="utf-8")
@@ -1047,7 +1058,7 @@ def run_once(
 
     def notice(kind, reason, sig=None, hour=None, delay_s=0):
         if sig is not None:
-            key = f"aviso:{sig['event_id']}"
+            key = f"{kind}:{reason}:{sig['event_id']}"
             if key in state["notices"] or sig["event_id"] in state["sent"]:
                 return
         else:
@@ -1079,7 +1090,7 @@ def run_once(
             logs.append(f"{kind} hora={hour} motivo={reason}")
         notices.append(row)
         quiet = reason in LOG_ONLY_REASONS
-        grouped = kind in ("hour_gap", "signal_missed") and reason != "envio"
+        grouped = kind in ("hour_gap", "signal_missed") and reason not in ("envio", "sin_wallet")
         if grouped:
             gap_rows.append(row)
             return
@@ -1090,18 +1101,19 @@ def run_once(
         except Exception as exc:
             logs.append(f"aviso no enviado: {exc.__class__.__name__}")
 
-    def _alert_envio_once(sig, delay_s):
+    def _alert_hold(sig, reason, delay_s):
         """Avisa del fallo una vez, sin cerrar la señal: se reintenta dentro de las 2 h."""
-        key = f"envio:{sig['event_id']}"
+        key = f"{reason}:{sig['event_id']}"
+        label = "envío" if reason == "envio" else reason
         if key in state["notices"]:
-            logs.append(f"reintento {sig['strategy']} {sig['coin']} sin repetir el aviso de envío")
+            logs.append(f"reintento {sig['strategy']} {sig['coin']} sin repetir el aviso de {label}")
             return
-        state["notices"][key] = {"at": _iso(now), "type": "signal_skipped", "reason": "envio"}
+        state["notices"][key] = {"at": _iso(now), "type": "signal_skipped", "reason": reason}
         row = {
             "source": "seg_guard",
             "at": _iso(now),
             "type": "signal_skipped",
-            "reason": "envio",
+            "reason": reason,
             "delay_s": int(delay_s),
             "dry_run": bool(dry_run),
             "strategy": sig["strategy"],
@@ -1112,7 +1124,7 @@ def run_once(
         notices.append(row)
         logs.append(
             f"signal_skipped {sig['strategy']} {sig['coin']} {sig['side_name']} "
-            f"vela={row['signal_time']} motivo=envio retraso={int(delay_s)}s"
+            f"vela={row['signal_time']} motivo={reason} retraso={int(delay_s)}s"
         )
         if alerter is not None:
             try:
@@ -1142,7 +1154,8 @@ def run_once(
             return
         if not dry_run and (wallet_known or open_coins is not None):
             if wallet_known and wallet is None and open_coins is None:
-                notice("signal_skipped", "sin_wallet", sig, delay_s=delay_s)
+                _alert_hold(sig, "sin_wallet", delay_s)
+                hold_hour["retry"] = True
                 logs.append(f"salto {label}: no se pudo leer la wallet")
                 return
             if _wallet_hit(wallet, open_coins, sig["coin"]):
@@ -1243,12 +1256,15 @@ def run_once(
             logs.append(f"aviso webhook {label}: {note}")
         reserved = claim_entry(state, slot, eid, now)
         if reserved == "taken":
-            notice("signal_skipped", "reservada", sig, delay_s=delay_s)
+            existing = (state.get("claims") or {}).get(slot) or {}
+            fresh = _claim_fresh(existing, now) if existing else True
             hold_hour["retry"] = True
             logs.append(f"salto {label}: señal ya reservada")
+            if not fresh and eid not in state["sent"]:
+                notice("signal_skipped", "reservada", sig, delay_s=delay_s)
             return
         if reserved != "ok":
-            _alert_envio_once(sig, delay_s)
+            _alert_hold(sig, "envio", delay_s)
             hold_hour["retry"] = True
             logs.append(f"salto {label}: no se pudo reservar")
             return
@@ -1256,7 +1272,7 @@ def run_once(
         if not sent_how:
             release_claim(slot, (state.get("claims") or {}).get(slot, {}).get("run"))
             state.get("claims", {}).pop(slot, None)
-            _alert_envio_once(sig, delay_s)
+            _alert_hold(sig, "envio", delay_s)
             hold_hour["retry"] = True
             return
         close_t = signal_close_time(sig)
@@ -1326,15 +1342,20 @@ def run_once(
             continue
         if age > RECOVER:
             sigs = signals_on_close(frames, close_t, start=start, index=sig_index)
-            failed = [
-                sig for sig in sigs
-                if f"envio:{sig['event_id']}" in state["notices"]
-                and sig["event_id"] not in state["sent"]
-            ]
-            if failed:
+
+            def _unsent(sig, reason):
+                return (
+                    f"{reason}:{sig['event_id']}" in state["notices"]
+                    and sig["event_id"] not in state["sent"]
+                )
+
+            failed_envio = [sig for sig in sigs if _unsent(sig, "envio")]
+            failed_wallet = [sig for sig in sigs if _unsent(sig, "sin_wallet")]
+            stuck = failed_envio or failed_wallet
+            if stuck:
                 notice(
-                    "signal_missed", "envio", failed[0],
-                    delay_s=int((_stamp(now) - signal_close_time(failed[0])).total_seconds()),
+                    "signal_missed", "envio" if failed_envio else "sin_wallet", stuck[0],
+                    delay_s=int((_stamp(now) - signal_close_time(stuck[0])).total_seconds()),
                 )
             else:
                 pending = [

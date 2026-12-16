@@ -1,27 +1,61 @@
 """Velas y metadatos públicos de Hyperliquid. Sin claves."""
 import json
 import time
+import urllib.error
 import urllib.request
 
 import pandas as pd
 
 from seg_live.http import json_request
+from seg_live.pace import PACE, InfoError, candle_weight, endpoint_name, retry_delay
 
 API = "https://api.hyperliquid.xyz/info"
+_STEP_MS = {"1m": 60_000, "1h": 3_600_000, "5m": 300_000}
+
+
+def _requested_candles(body):
+    """Velas que pediría candleSnapshot. None si la petición no es de velas."""
+    if not isinstance(body, dict) or body.get("type") != "candleSnapshot":
+        return None
+    req = body.get("req") or {}
+    step = _STEP_MS.get(req.get("interval") or "1h")
+    start = req.get("startTime")
+    end = req.get("endTime")
+    if step is None or start is None or end is None:
+        return 60
+    n = max(0, int((int(end) - int(start)) / step))
+    return min(3000, n)
 
 
 def post(body, attempts=6):
     data = json.dumps(body).encode()
+    endpoint = endpoint_name(body)
     last = None
     for i in range(attempts):
+        n = _requested_candles(body)
+        if n is not None:
+            PACE.acquire(candle_weight(n))
         try:
             req = json_request(API, data)
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.load(resp)
+        except urllib.error.HTTPError as exc:
+            retry = None
+            headers = getattr(exc, "headers", None)
+            if headers is not None:
+                try:
+                    retry = headers.get("Retry-After")
+                except Exception:
+                    retry = None
+            last = InfoError(exc.code, endpoint, retry)
+            delay = retry_delay(i, last.retry_after) if last.status == 429 else 1.2 + i
+            time.sleep(delay)
         except Exception as exc:
             last = exc
             time.sleep(1.2 + i)
-    raise RuntimeError(f"Hyperliquid no respondió: {last}")
+    if isinstance(last, InfoError):
+        raise last
+    raise RuntimeError(f"Hyperliquid no respondió: {type(last).__name__}")
 
 
 def meta_map():

@@ -73,8 +73,10 @@ export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 fetch_tip() {
   # El "+" actualiza el ref local aunque el paper haya reescrito la rama.
   # Git lo anuncia como "(forced update)": es ese ref, no un push forzado.
-  git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/origin/detector-state" >&2
-  git rev-parse refs/remotes/origin/detector-state
+  # Si el fetch falla, no se devuelve el tip local viejo: eso fingiría
+  # haber comprobado el remoto.
+  git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/origin/detector-state" >&2 || return 1
+  git rev-parse --verify refs/remotes/origin/detector-state
 }
 
 build_commit() {

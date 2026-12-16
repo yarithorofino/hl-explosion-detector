@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -17,6 +18,7 @@ from seg_live import hl
 from seg_live.book import frame
 from seg_guard.hl_public import read_account
 from seg_live.engine import empty_state, maker_start, parse_now, run_once
+from seg_live.pace import public_api_error, retry_delay
 from seg_live.http import blocked, error_body, json_request
 from seg_live.payloads import pair_checklist
 from seg_live.spec import all_coins
@@ -151,9 +153,15 @@ def post_webhook(body, coin=None):
 
 
 def needed_tfs():
+    """Cada segmento lleva su marco y, siempre, la serie de 1h.
+
+    Las midcaps solo operan en 4h, pero la entrada y el stop se miran en la
+    apertura y las mechas de 1h. La descarga ya es de 1h.
+    """
     out = {}
     for _sid, seg, tf, *_rest in PILOT:
         out.setdefault(seg, set()).add(tf)
+        out[seg].add("1h")
     return out
 
 
@@ -276,16 +284,43 @@ def load_guard_closes():
     return closes if isinstance(closes, list) else []
 
 
-def load_wallet():
-    """Posiciones reales y el mark. None si la API no responde: no se inventa un plano."""
+def load_wallet(sleep=None):
+    """Posiciones reales y el mark. None si la API no responde: no se inventa un plano.
+
+    Va antes de las velas. Si Hyperliquid responde 429, reintenta a los 2, 5 y
+    10 s, y nunca antes de lo que pida Retry-After.
+    """
     from seg_guard.levels import DEFAULT_WALLET
+    sleeper = sleep or time.sleep
     wallet = (os.environ.get("SEG_WALLET") or DEFAULT_WALLET).strip()
-    try:
-        positions, marks = read_account(wallet)
-    except Exception:
-        print("no se pudo leer la wallet; no se abren entradas vivas")
-        return None, {}
-    return positions, marks
+    last = None
+    for attempt in range(4):
+        try:
+            return read_account(wallet)
+        except Exception as exc:
+            last = exc
+            if attempt >= 3:
+                break
+            wait = retry_delay(attempt, getattr(exc, "retry_after", None))
+            sleeper(wait)
+    print(f"no se pudo leer la wallet: {public_api_error(last)}; no se abren entradas vivas")
+    return None, {}
+
+
+def prepare_pass(now, state):
+    """La wallet se lee antes de bajar velas, para que el peso no la tumbe."""
+    wallet, marks = load_wallet()
+    frames, forming, errors = build_market(now)
+    pending = any(p.get("fill_status") == "pendiente" for p in (state or {}).get("positions") or [])
+    windows = minute_windows(state, now) if pending else {}
+    return {
+        "wallet": wallet,
+        "marks": marks,
+        "frames": frames,
+        "forming": forming,
+        "errors": errors,
+        "windows": windows,
+    }
 
 
 def alert_guard(event):
@@ -378,15 +413,18 @@ def main():
     codes = load_codes()
     for line in pair_checklist(codes, all_coins(), cfg.get("pair_codes")):
         print(line)
-    frames, forming, errors = build_market(now)
-    for err in errors:
-        print(err)
     state = load_state()
     from seg_live.state_io import migrate_state
     migrate_state(state)
-    pending = any(p.get("fill_status") == "pendiente" for p in state.get("positions") or [])
-    windows = minute_windows(state, now) if pending else {}
-    wallet, marks = load_wallet()
+    prepared = prepare_pass(now, state)
+    frames = prepared["frames"]
+    forming = prepared["forming"]
+    errors = prepared["errors"]
+    windows = prepared["windows"]
+    wallet = prepared["wallet"]
+    marks = prepared["marks"]
+    for err in errors:
+        print(err)
 
     def work():
         result = run_once(
