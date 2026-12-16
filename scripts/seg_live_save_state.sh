@@ -10,6 +10,8 @@ fi
 
 cd "$(dirname "$(readlink -f "$0")")/.."
 export GIT_TERMINAL_PROMPT=0
+exec 9>/tmp/hl-detector-state.lock
+flock -w 240 9
 
 BASE="${SEG_LIVE_BASE:-$(pwd)/seg_live_state}"
 if [[ ! -s "$BASE/state.json" ]]; then
@@ -69,6 +71,8 @@ export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
 export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 
 fetch_tip() {
+  # El "+" actualiza el ref local aunque el paper haya reescrito la rama.
+  # Git lo anuncia como "(forced update)": es ese ref, no un push forzado.
   git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/origin/detector-state" >&2
   git rev-parse refs/remotes/origin/detector-state
 }

@@ -2,12 +2,16 @@
 # El envío real solo ocurre si la variable SEG_DRY_RUN vale false.
 # Corre poco después del cierre de cada vela de 1h. La de 4h solo actúa
 # en la hora en que esa vela acaba de cerrar.
+# GitHub descarta crons. El vigilante lanza el motor entre el minuto 5 y el 15.
+# Estos dos horarios son la red, lejos de esa ventana, y el grupo de
+# concurrencia evita dos pasadas a la vez. Una vela ya hecha no reenvía la entrada.
 
 name: Piloto seg_v1
 
 on:
   schedule:
-    - cron: "3 * * * *"
+    - cron: "42 * * * *"
+    - cron: "55 * * * *"
   workflow_dispatch:
 
 concurrency:

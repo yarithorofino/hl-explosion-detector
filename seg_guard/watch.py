@@ -119,8 +119,11 @@ def load_pilot():
 
 def refresh_pilot_from_git():
     """Trae seg_live/state.json de detector-state. Si no está, deja la copia local."""
+    import fcntl
     import subprocess
+    lock = open("/tmp/hl-detector-state.lock", "a")
     try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         subprocess.run(
             ["git", "fetch", "--no-tags", "--depth=1", "origin",
              "+refs/heads/detector-state:refs/remotes/origin/detector-state"],
@@ -132,6 +135,9 @@ def refresh_pilot_from_git():
         )
     except (OSError, subprocess.TimeoutExpired):
         return
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
     if shown.returncode != 0 or not shown.stdout:
         return
     PILOT_FILE.parent.mkdir(parents=True, exist_ok=True)

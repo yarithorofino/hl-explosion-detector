@@ -2,6 +2,9 @@
 # Cada turno dura unas 5 h 45 y, antes de salir, encola el siguiente.
 # El cron de 30 min cubre un turno que no llegó a encolar. La concurrencia
 # deja el nuevo turno en espera: no hay dos vigilantes a la vez.
+# Entre el minuto 5 y el 15 lanza el motor del piloto: el cron de GitHub
+# no es fiable y el token del job no dispara otro workflow.
+# Un turno de menos de 10 min no se reencadena; lo recoge el cron.
 
 name: Vigilante SL seg_v1
 
@@ -32,7 +35,7 @@ jobs:
   vigilante:
     name: seg_guard
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 370
     steps:
       - name: Descargar el código
         uses: actions/checkout@v4
@@ -45,10 +48,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Instalar pandas
+        run: python3 -m pip install --disable-pip-version-check pandas numpy
+
       - name: Turno del vigilante
         env:
           SEG_DRY_RUN: ${{ vars.SEG_DRY_RUN || 'true' }}
+          SEG_PAUSED: ${{ vars.SEG_PAUSED || 'false' }}
+          SEG_KILL_RESET: ${{ vars.SEG_KILL_RESET }}
           SEG_WALLET: ${{ vars.SEG_WALLET || '0x9Cb0dBA8502a08085eae4D65B19d165190AeCDEA' }}
+          SEG_NOTIFY_URL: ${{ secrets.SEG_NOTIFY_URL }}
           WT_WEBHOOK_URL: ${{ secrets.WT_WEBHOOK_URL }}
           WT_WEBHOOK_URLS: ${{ secrets.WT_WEBHOOK_URLS }}
           WT_ACTION_CODES: ${{ secrets.WT_ACTION_CODES }}

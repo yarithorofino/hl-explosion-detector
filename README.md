@@ -315,7 +315,7 @@ El mismo permiso de escritura de Actions vale para los dos workflows. No se pisa
 
 # Piloto en vivo seg_v1
 
-Ocho estrategias del libro de papel seg_v1, con 300 USDC y 1,5% de riesgo por operación (4,5 USDC por R). El horario es el minuto 3 de cada hora (`.github/workflows/seg_live.yml`), justo después del cierre de la vela de 1h. Las de 4h solo abren en la hora en que esa vela acaba de cerrar. La señal es la del paper: se confirma al cierre y la entrada de referencia es la apertura de la vela siguiente. El stop, el objetivo y el plazo salen del mismo ATR(14) y del mismo preset (X1, X2 o X3).
+Ocho estrategias del libro de papel seg_v1, con 300 USDC y 1,5% de riesgo por operación (4,5 USDC por R). El motor corre poco después del cierre de la vela de 1h: lo lanza el vigilante entre el minuto 5 y el 15, y si ese turno no está, los crons de respaldo de los minutos 42 y 55 (`.github/workflows/seg_live.yml`). Las de 4h solo abren en la hora en que esa vela acaba de cerrar. La señal es la del paper: se confirma al cierre y la entrada de referencia es la apertura de la vela siguiente. El stop, el objetivo y el plazo salen del mismo ATR(14) y del mismo preset (X1, X2 o X3).
 
 Por defecto es **ensayo**: arma el JSON, lo escribe en el registro y no hace POST. Las primeras 24–48 h deben quedarse así.
 
@@ -449,7 +449,9 @@ No usa claves del exchange. Lee la API pública (`clearinghouseState` y el `mark
 
 ## Qué hace
 
-Cada turno dura unas 5 h 45, como el paper de copy_hl, y al salir encola el siguiente. Un cron cada 30 minutos cubre un turno que no llegó a encolarse. No hay dos vigilantes a la vez: si uno sigue, el siguiente espera.
+Cada turno dura unas 5 h 45, como el paper de copy_hl, y al salir encola el siguiente. Un cron cada 30 minutos cubre un turno que no llegó a encolarse. No hay dos vigilantes a la vez: si uno sigue, el siguiente espera. Si el turno dura menos de 10 minutos (un fallo al arrancar, por ejemplo), no encola otro: eso quemaba minutos de Actions en un bucle de un minuto. Lo vuelve a levantar el cron.
+
+El cron horario de GitHub no es fiable: en un día el piloto llegó a saltarse casi todas las horas. El vigilante, que sí permanece en marcha, lanza el motor entre el minuto 5 y el 15 de cada hora, dentro del mismo job. El token de Actions no dispara otro workflow, así que no se usa `workflow_dispatch` para el piloto. Quedan dos crons de respaldo, a los minutos 42 y 55, lejos de esa ventana. Una vela ya registrada en `bars_done` no vuelve a mandar su entrada; las salidas sí se siguen gestionando.
 
 Cada 30 segundos:
 

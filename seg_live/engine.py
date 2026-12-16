@@ -3,14 +3,18 @@
 El estado de la cuenta no filtra señales, salvo el tope de 6 posiciones, una posición
 por moneda y el kill switch. Una repetición con el mismo estado no vuelve a enviar.
 """
+import json
 import math
+import os
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pandas as pd
 
 from seg_live.book import BAR_HOURS, frame, levels_from_entry, manage_open, pending_signal
 from seg_live.maker import chase_fill
 from seg_live.payloads import apply_pair, dumps, entry_payload, exit_payload
+from seg_live.schedule import bar_key
 from seg_live.sizing import size_position
 from seg_live.spec import (
     CAPITAL_USD,
@@ -282,6 +286,32 @@ def collect_signals(frames, now, start=None):
     return found
 
 
+def _merge_saved_claims(state):
+    """Si otro proceso ya guardó esta vela, no se reenvía la entrada."""
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if not base:
+        return
+    path = Path(base) / "state.json"
+    if not path.exists():
+        return
+    try:
+        disk = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(disk, dict):
+        return
+    sent = list(state.get("sent") or [])
+    for item in disk.get("sent") or []:
+        if item not in sent:
+            sent.append(item)
+    state["sent"] = sent[-4000:]
+    done = list(state.get("bars_done") or [])
+    for item in disk.get("bars_done") or []:
+        if item not in done:
+            done.append(item)
+    state["bars_done"] = done[-240:]
+
+
 def run_once(
     *,
     frames,
@@ -419,7 +449,12 @@ def run_once(
         logs.append("kill switch activo: no se abren entradas")
 
     occupied = {p["coin"] for p in state["positions"]}
-    signals = [] if (paused or killed) else collect_signals(frames, now, start=start)
+    _merge_saved_claims(state)
+    vela = bar_key(now)
+    ya = vela in (state.get("bars_done") or [])
+    if ya:
+        logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
+    signals = [] if (paused or killed or ya) else collect_signals(frames, now, start=start)
     for sig in signals:
         eid = sig["event_id"]
         label = f"{sig['strategy']} {sig['coin']}"
@@ -521,6 +556,11 @@ def run_once(
             f"riesgo={sized['risk_usd']:.2f}"
         )
 
+    if not ya:
+        hechos = list(state.get("bars_done") or [])
+        if vela not in hechos:
+            hechos.append(vela)
+        state["bars_done"] = hechos[-240:]
     if state.get("kill_latched"):
         logs.append("estado: KILL SWITCH ACTIVO")
     draw = float(state.get("realized_r") or 0) - float(state.get("baseline_r") or 0)
