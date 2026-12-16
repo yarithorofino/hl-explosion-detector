@@ -4,12 +4,14 @@ import urllib.error
 import urllib.request
 
 from seg_live.http import json_request
-from seg_live.pace import InfoError, endpoint_name
+from seg_live.pace import PACE, InfoError, endpoint_name, info_weight
 
 API = "https://api.hyperliquid.xyz/info"
 
 
 def post(body, timeout=20):
+    """Una lectura. El peso entra en el mismo limitador que las velas del motor."""
+    PACE.acquire(info_weight(endpoint_name(body), 0))
     data = json.dumps(body).encode()
     req = json_request(API, data)
     try:

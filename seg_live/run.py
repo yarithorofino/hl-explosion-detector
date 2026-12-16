@@ -23,6 +23,23 @@ from seg_live.http import blocked, error_body, json_request
 from seg_live.payloads import pair_checklist
 from seg_live.spec import all_coins
 from seg_live.urls import webhook_url
+from seg_live.market_cache import (
+    CANDLE_WIDTH,
+    FUND_LOOKBACK_HOURS,
+    FUND_OVERLAP_HOURS,
+    FUND_WIDTH,
+    MAX_CANDLE_HOLE_MS,
+    MAX_FUND_HOLE_MS,
+    OVERLAP_HOURS,
+    coin_rows,
+    empty_cache,
+    plan_start,
+    put_coin,
+    read_cache,
+    series_ok,
+    write_cache,
+    merge_rows,
+)
 from seg_live.spec import PILOT, SEGMENTS, START, WARMUP_HOURS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -191,35 +208,84 @@ def _error_publico(exc):
     return exc.__class__.__name__
 
 
-def build_market(now):
+def _cache_path():
+    return BASE / "market.json"
+
+
+def _rows_to_df(rows):
+    df = pd.DataFrame(rows, columns=["t", "o", "h", "l", "c", "v"])
+    df["ts"] = pd.to_datetime(df.t, unit="ms", utc=True)
+    return df.sort_values("t").set_index("ts")[["o", "h", "l", "c", "v"]]
+
+
+def _df_to_rows(df):
+    if df is None or not len(df):
+        return []
+    out = []
+    for ts, row in df.iterrows():
+        out.append([
+            int(pd.Timestamp(ts).timestamp() * 1000),
+            float(row.o), float(row.h), float(row.l), float(row.c), float(row.v),
+        ])
+    return out
+
+
+def build_market(now, cache=None, persist=None):
     now_ts = pd.Timestamp(now)
     if now_ts.tzinfo is None:
         now_ts = now_ts.tz_localize("UTC")
     start_ms = int((START - pd.Timedelta(hours=WARMUP_HOURS)).timestamp() * 1000)
     end_ms = int(now_ts.timestamp() * 1000)
-    fund_from = int((START - pd.Timedelta(days=45)).timestamp() * 1000)
+    fund_full = int((now_ts - pd.Timedelta(hours=FUND_LOOKBACK_HOURS)).timestamp() * 1000)
     need = needed_tfs()
     need_fund = "MID_FUND_SHORT" in {row[0] for row in PILOT}
+    store = cache if cache is not None else read_cache(_cache_path())
+    if store is None:
+        store = empty_cache()
     frames = {}
     forming = {}
     errors = []
+    failed = []
     for seg, tfs in need.items():
         for coin in SEGMENTS[seg]:
             try:
-                raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000)
-                closed, open_px = hl.split_closed(raw, now_ts, "1h")
+                cached = coin_rows(store, coin, "1h")
+                fetch_ms, incremental = plan_start(
+                    cached, start_ms,
+                    width=CANDLE_WIDTH, max_hole_ms=MAX_CANDLE_HOLE_MS,
+                    overlap_ms=OVERLAP_HOURS * 3_600_000,
+                )
+                raw = hl.candles(coin, "1h", fetch_ms, end_ms + 3_600_000)
+                fresh = _df_to_rows(raw)
+                rows = merge_rows(cached, fresh, CANDLE_WIDTH) if incremental else fresh
+                if not series_ok(rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS):
+                    raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000)
+                    rows = _df_to_rows(raw)
+                closed, open_px = hl.split_closed(_rows_to_df(rows), now_ts, "1h")
                 if closed is None or len(closed) < 1500:
                     errors.append(f"{coin}: sin velas suficientes")
+                    failed.append(coin)
                     continue
                 closed = closed.copy()
                 closed["qv"] = closed.v * closed.c
+                put_coin(store, coin, candles=rows)
                 fund = None
                 if need_fund and seg == "midcaps":
                     try:
-                        fund = hl.funding_8h(coin, fund_from, end_ms)
+                        cached_fund = coin_rows(store, coin, "fund")
+                        fund_ms, fund_inc = plan_start(
+                            cached_fund, fund_full,
+                            width=FUND_WIDTH, max_hole_ms=MAX_FUND_HOLE_MS,
+                            overlap_ms=FUND_OVERLAP_HOURS * 3_600_000,
+                        )
+                        got = hl.funding_rows(coin, fund_ms, end_ms)
+                        fund_rows = merge_rows(cached_fund, got, FUND_WIDTH) if fund_inc else got
+                        put_coin(store, coin, fund=fund_rows)
+                        fund = hl.funding_frame(fund_rows)
                     except Exception:
                         errors.append(f"{coin}: sin funding")
-                        fund = None
+                        failed.append(coin)
+                        continue
                 frames[coin] = {}
                 for tf in tfs:
                     frames[coin][tf] = frame(closed, tf, fund if tf == "4h" or seg == "midcaps" else None)
@@ -227,7 +293,15 @@ def build_market(now):
                     forming[coin] = open_px
             except Exception as exc:
                 errors.append(f"{coin}: {_error_publico(exc)}")
-    return frames, forming, errors
+                failed.append(coin)
+    if persist is None:
+        persist = bool((os.environ.get("SEG_LIVE_BASE") or "").strip())
+    if persist:
+        try:
+            write_cache(_cache_path(), store)
+        except OSError:
+            errors.append("no se pudo guardar la caché de velas")
+    return frames, forming, errors, failed
 
 
 def minute_windows(state, now):
@@ -310,7 +384,7 @@ def load_wallet(sleep=None):
 def prepare_pass(now, state):
     """La wallet se lee antes de bajar velas, para que el peso no la tumbe."""
     wallet, marks = load_wallet()
-    frames, forming, errors = build_market(now)
+    frames, forming, errors, failed = build_market(now)
     pending = any(p.get("fill_status") == "pendiente" for p in (state or {}).get("positions") or [])
     windows = minute_windows(state, now) if pending else {}
     return {
@@ -319,6 +393,7 @@ def prepare_pass(now, state):
         "frames": frames,
         "forming": forming,
         "errors": errors,
+        "failed": failed,
         "windows": windows,
     }
 
@@ -423,6 +498,7 @@ def main():
     windows = prepared["windows"]
     wallet = prepared["wallet"]
     marks = prepared["marks"]
+    failed = prepared["failed"]
     for err in errors:
         print(err)
 
@@ -445,6 +521,7 @@ def main():
             wallet_known=True,
             marks=marks,
             alerter=alert_guard,
+            failed_coins=failed,
         )
         for line in result["logs"]:
             print(line)

@@ -72,6 +72,8 @@ def migrate_state(state):
         state["notices"] = {}
     if not isinstance(state.get("claims"), dict):
         state["claims"] = {}
+    if not isinstance(state.get("coin_gaps"), dict):
+        state["coin_gaps"] = {}
     return state
 
 
@@ -89,7 +91,11 @@ def _parse_at(value):
 
 
 def pick_claim(remote, local, sent, now=None):
-    """El remoto gana, salvo si caducó y el evento no se envió: entonces manda el más nuevo."""
+    """El remoto gana, salvo si caducó sin haberse posteado: entonces manda el más nuevo.
+
+    Un claim con `posted` y sin `sent` no se sustituye. Si se sustituyera, la
+    pasada siguiente volvería a enviar lo que la anterior ya posteó y no guardó.
+    """
     if remote is None:
         return local
     if local is None:
@@ -98,13 +104,21 @@ def pick_claim(remote, local, sent, now=None):
     eid = remote.get("event_id") or local.get("event_id")
     if eid and eid in sent:
         return remote
+    # La marca se sube en un segundo push. El remoto aún no la tiene y está fresco:
+    # si aquí ganara el remoto, el POST se olvidaría.
+    if local.get("relay") and not remote.get("relay"):
+        return local
+    if local.get("posted") and not remote.get("posted"):
+        return local
+    if remote.get("posted"):
+        return remote
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     remote_at = _parse_at(remote.get("at"))
     local_at = _parse_at(local.get("at"))
     expired = remote_at is not None and (now - remote_at) >= timedelta(seconds=CLAIM_TTL_SECONDS)
-    if expired and not (eid and eid in sent):
+    if expired and not remote.get("posted") and not (eid and eid in sent):
         if local_at is not None and (remote_at is None or local_at >= remote_at):
             return local
     return remote
@@ -117,6 +131,20 @@ def merge_claim_maps(remote_map, local_map, sent, now=None):
         if chosen is not None:
             out[key] = chosen
     return out
+
+
+def _merge_coin_gaps(remote, local):
+    """Une las monedas que no se pudieron leer. No se borra una lista con el vacío."""
+    out = {}
+    for src in (remote or {}, local or {}):
+        if not isinstance(src, dict):
+            continue
+        for hour, coins in src.items():
+            cur = out.setdefault(str(hour), [])
+            for coin in coins or []:
+                if coin not in cur:
+                    cur.append(coin)
+    return {hour: coins for hour, coins in out.items() if coins}
 
 
 def merge_into(state, disk):
@@ -138,6 +166,7 @@ def merge_into(state, disk):
     state["claims"] = merge_claim_maps(
         disk.get("claims"), state.get("claims"), state.get("sent"),
     )
+    state["coin_gaps"] = _merge_coin_gaps(disk.get("coin_gaps"), state.get("coin_gaps"))
     ids = {p.get("event_id") for p in state.get("positions") or []}
     for pos in disk.get("positions") or []:
         if not isinstance(pos, dict):
@@ -176,6 +205,7 @@ def merge_live(local, remote):
     notices.update(local.get("notices") or {})
     out["notices"] = notices
     out["claims"] = merge_claim_maps(remote.get("claims"), local.get("claims"), sent)
+    out["coin_gaps"] = _merge_coin_gaps(remote.get("coin_gaps"), local.get("coin_gaps"))
     out["positions"] = kept
     out["closed"] = list(closed.values())[-500:]
     if closed:

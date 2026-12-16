@@ -29,7 +29,7 @@ git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/or
 python3 - "$BASE" <<'PY'
 import pathlib, subprocess, sys
 base = pathlib.Path(sys.argv[1])
-allowed = {"state.json", "fills.jsonl", "events.jsonl"}
+allowed = {"state.json", "fills.jsonl", "events.jsonl", "market.json"}
 
 def show(path):
     p = subprocess.run(["git", "show", f"origin/detector-state:{path}"], capture_output=True)

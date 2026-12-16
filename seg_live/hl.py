@@ -7,24 +7,42 @@ import urllib.request
 import pandas as pd
 
 from seg_live.http import json_request
-from seg_live.pace import PACE, InfoError, candle_weight, endpoint_name, retry_delay
+from seg_live.pace import PACE, InfoError, endpoint_name, info_weight, retry_delay
 
 API = "https://api.hyperliquid.xyz/info"
 _STEP_MS = {"1m": 60_000, "1h": 3_600_000, "5m": 300_000}
 
 
-def _requested_candles(body):
-    """Velas que pediría candleSnapshot. None si la petición no es de velas."""
-    if not isinstance(body, dict) or body.get("type") != "candleSnapshot":
-        return None
-    req = body.get("req") or {}
-    step = _STEP_MS.get(req.get("interval") or "1h")
-    start = req.get("startTime")
-    end = req.get("endTime")
-    if step is None or start is None or end is None:
-        return 60
-    n = max(0, int((int(end) - int(start)) / step))
-    return min(3000, n)
+def _estimate_items(body):
+    """Elementos que se esperan, para reservar el peso antes de llamar."""
+    if not isinstance(body, dict):
+        return 0
+    kind = body.get("type")
+    if kind == "candleSnapshot":
+        req = body.get("req") or {}
+        step = _STEP_MS.get(req.get("interval") or "1h")
+        start = req.get("startTime")
+        end = req.get("endTime")
+        if step is None or start is None or end is None:
+            return 60
+        n = max(0, int((int(end) - int(start)) / step))
+        return min(3000, n)
+    if kind == "fundingHistory":
+        start = body.get("startTime")
+        end = body.get("endTime")
+        if start is None or end is None:
+            return 500
+        hours = max(0, int((int(end) - int(start)) / 3_600_000))
+        return min(500, max(hours, 1))
+    return 0
+
+
+def _returned_items(kind, payload):
+    if kind == "candleSnapshot" and isinstance(payload, list):
+        return len(payload)
+    if kind == "fundingHistory" and isinstance(payload, list):
+        return len(payload)
+    return 0
 
 
 def post(body, attempts=6):
@@ -32,13 +50,16 @@ def post(body, attempts=6):
     endpoint = endpoint_name(body)
     last = None
     for i in range(attempts):
-        n = _requested_candles(body)
-        if n is not None:
-            PACE.acquire(candle_weight(n))
+        reserved = info_weight(endpoint, _estimate_items(body))
+        PACE.acquire(reserved)
         try:
             req = json_request(API, data)
             with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.load(resp)
+                payload = json.load(resp)
+            extra = info_weight(endpoint, _returned_items(endpoint, payload)) - reserved
+            if extra > 0:
+                PACE.acquire(extra)
+            return payload
         except urllib.error.HTTPError as exc:
             retry = None
             headers = getattr(exc, "headers", None)
@@ -101,28 +122,41 @@ def candles(coin, interval, start_ms, end_ms):
     return df.sort_values("t").set_index("ts")[["o", "h", "l", "c", "v"]]
 
 
-def funding_8h(coin, start_ms, end_ms):
-    """Suma el funding en tramos de 8 h, estampado en la hora de liquidación."""
+def funding_rows(coin, start_ms, end_ms):
+    """Pares (ms, tasa). La API pagina de 500 en 500."""
     out = []
     t = int(start_ms)
     while t < end_ms:
         part = post({"type": "fundingHistory", "coin": coin, "startTime": t, "endTime": int(end_ms)}) or []
         if not part:
             break
-        out.extend(part)
+        for row in part:
+            try:
+                out.append([int(row["time"]), float(row["fundingRate"])])
+            except (KeyError, TypeError, ValueError):
+                continue
         nxt = int(part[-1]["time"]) + 1
         if nxt <= t:
             break
         t = nxt
         if len(part) < 500:
             break
-    if not out:
+    return out
+
+
+def funding_frame(rows):
+    """Suma el funding en tramos de 8 h, estampado en la hora de liquidación."""
+    if not rows:
         return None
-    f = pd.DataFrame(out)
+    f = pd.DataFrame(rows, columns=["time", "fundingRate"])
     f["ts"] = pd.to_datetime(f.time, unit="ms", utc=True).dt.floor("h")
     f["fr"] = f.fundingRate.astype(float)
     f["b"] = f.ts.dt.floor("8h") + pd.Timedelta(hours=8)
     return f.groupby("b").fr.sum()
+
+
+def funding_8h(coin, start_ms, end_ms):
+    return funding_frame(funding_rows(coin, start_ms, end_ms))
 
 
 def split_closed(df, now, interval):

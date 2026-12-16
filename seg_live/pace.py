@@ -1,8 +1,10 @@
 """Tope de peso de la API pública de Hyperliquid.
 
-El límite por IP es 1200 por minuto. candleSnapshot pesa 20 más un punto
-por cada 60 velas devueltas. Las descargas de velas se quedan en el 60 %
-para que la lectura de la wallet quepa en el mismo minuto.
+El límite por IP es 1200 por minuto y lo comparten todas las peticiones
+info del motor. El peso es el de la documentación: base 20, salvo
+clearinghouseState y las otras lecturas ligeras (2) y userRole (60).
+candleSnapshot suma 1 por cada 60 elementos devueltos, y fundingHistory
+suma 1 por cada 20. El grupo incompleto también cuenta, para no pasarse.
 """
 import time
 import urllib.error
@@ -10,16 +12,45 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 WEIGHT_PER_MINUTE = 1200
-CANDLE_SHARE = 0.6
-CANDLE_BUDGET = int(WEIGHT_PER_MINUTE * CANDLE_SHARE)  # 720
+# Se conserva el nombre: el tope del motor es el de la IP, no un 60 % que
+# dejaba a fundingHistory fuera y aun así no cabía en un minuto.
+CANDLE_BUDGET = WEIGHT_PER_MINUTE
 PAGE_CANDLES = 3000
 HOUR_MS = 3_600_000
+WEIGHT_LIGHT = frozenset({
+    "l2Book", "allMids", "clearinghouseState", "orderStatus",
+    "spotClearinghouseState", "exchangeStatus",
+})
+WEIGHT_PER_20 = frozenset({
+    "recentTrades", "historicalOrders", "userFills", "userFillsByTime",
+    "fundingHistory", "userFunding", "nonUserFundingUpdates", "twapHistory",
+    "userTwapSliceFills", "userTwapSliceFillsByTime", "delegatorHistory",
+    "delegatorRewards", "validatorStats",
+})
+
+
+def info_weight(kind, n_items=0):
+    """Peso de una petición info, con el recargo por elementos devueltos."""
+    name = endpoint_name({"type": kind})
+    if name in WEIGHT_LIGHT:
+        base = 2
+    elif name == "userRole":
+        base = 60
+    else:
+        base = 20
+    n = max(0, int(n_items or 0))
+    if n <= 0:
+        return base
+    if name == "candleSnapshot":
+        return base + (n + 59) // 60
+    if name in WEIGHT_PER_20:
+        return base + (n + 19) // 20
+    return base
 
 
 def candle_weight(n_candles):
     """20 + un punto por cada grupo de 60 velas, también el incompleto."""
-    n = max(0, int(n_candles))
-    return 20 + (n + 59) // 60
+    return info_weight("candleSnapshot", n_candles)
 
 
 def endpoint_name(body):
