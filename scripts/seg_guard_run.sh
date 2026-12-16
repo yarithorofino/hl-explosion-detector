@@ -27,7 +27,14 @@ maybe_engine() {
   fi
   python3 -c 'from seg_live.schedule import remember_hour; import os, sys; remember_hour(os.environ["SEG_GUARD_BASE"] + "/engine_hours.json", sys.argv[1])' "$key" || return 0
   echo "motor para la vela ${key}"
-  if timeout 600 bash scripts/seg_live_run.sh; then
+  # Sin caché la primera pasada puede pasar de 10 min (sigue en 840/min).
+  # El cron del piloto tiene 25 min; aquí se usa el mismo techo.
+  cache="${SEG_LIVE_BASE:-$PWD/seg_live_state}/market.json"
+  limit=600
+  if [[ ! -s "$cache" ]]; then
+    limit=1500
+  fi
+  if timeout "$limit" bash scripts/seg_live_run.sh; then
     echo "motor de la vela ${key} terminó"
   else
     echo "motor de la vela ${key} terminó con error; la vela no se repite en este turno"

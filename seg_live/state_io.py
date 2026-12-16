@@ -110,7 +110,10 @@ def pick_claim(remote, local, sent, now=None):
         return local
     if local.get("posted") and not remote.get("posted"):
         return local
-    # Un 400 dejó el claim sin posted. El reintento local tiene que poder pisarlo.
+    # Un 400 sube el claim sin posted. Si el remoto sigue con posted, gana el local
+    # cuando failed es de ese mismo evento y no es anterior al posted o al relay.
+    if _local_failed_supersedes(local, remote):
+        return local
     if remote.get("failed") and not remote.get("posted") and local and not local.get("failed"):
         return local
     if remote.get("posted"):
@@ -127,6 +130,26 @@ def pick_claim(remote, local, sent, now=None):
     return remote
 
 
+def _local_failed_supersedes(local, remote):
+    if not local or not remote:
+        return False
+    if not local.get("failed") or local.get("posted"):
+        return False
+    eid = local.get("event_id")
+    if not eid or eid != (remote.get("event_id") or eid):
+        return False
+    failed_at = _parse_at(local.get("failed"))
+    if failed_at is None:
+        return False
+    for mark in (remote.get("posted"), remote.get("relay")):
+        if not mark:
+            continue
+        at = _parse_at(mark)
+        if at is not None and failed_at < at:
+            return False
+    return True
+
+
 def merge_claim_maps(remote_map, local_map, sent, now=None):
     out = {}
     for key in set(remote_map or {}) | set(local_map or {}):
@@ -136,25 +159,32 @@ def merge_claim_maps(remote_map, local_map, sent, now=None):
     return out
 
 
-# Una hora resuelta se conserva un poco más que la ventana de recuperación,
-# para que un merge no vuelva a abrir un hueco ya cerrado.
-GAP_KEEP = timedelta(hours=2, minutes=30)
+# No se poda dentro de la ventana que el motor todavía recorre (48 h).
+# Un hueco abierto, o uno que aún no avisó, se conserva aunque sea más viejo.
+GAP_KEEP = timedelta(hours=48)
 
 
 def _gap_record(value):
     """Lista antigua o el registro {open, done, gen}."""
     if isinstance(value, list):
-        return {"open": [c for c in value if c], "done": [], "gen": ""}
+        opened = [c for c in value if c]
+        return {"open": opened, "done": [], "gen": "", "pending_alert": bool(opened)}
     if isinstance(value, dict):
         return {
             "open": [c for c in (value.get("open") or []) if c],
             "done": [c for c in (value.get("done") or []) if c],
             "gen": str(value.get("gen") or ""),
+            "pending_alert": bool(value.get("pending_alert")),
         }
-    return {"open": [], "done": [], "gen": ""}
+    return {"open": [], "done": [], "gen": "", "pending_alert": False}
 
 
-def _gap_keep(hour, now):
+def _gap_keep(hour, now, record=None):
+    rec = record or {}
+    if rec.get("open"):
+        return True
+    if rec.get("pending_alert"):
+        return True
     text = str(hour).replace("Z", "+00:00")
     try:
         at = datetime.fromisoformat(text)
@@ -196,9 +226,10 @@ def _merge_coin_gaps(remote, local, now=None):
             "open": [c for c in chosen["open"] if c not in chosen["done"]],
             "done": list(chosen["done"]),
             "gen": chosen["gen"],
+            "pending_alert": bool(chosen.get("pending_alert")) or bool(chosen["open"]),
         }
-        if chosen["open"] or chosen["done"]:
-            if _gap_keep(hour, now):
+        if chosen["open"] or chosen["done"] or chosen.get("pending_alert"):
+            if _gap_keep(hour, now, chosen):
                 out[str(hour)] = chosen
     return out
 

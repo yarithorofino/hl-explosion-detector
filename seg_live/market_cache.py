@@ -1,19 +1,16 @@
 """Caché de velas de 1h y de funding. La pasada pide solo lo nuevo.
 
-Si no hay caché, o está rota, se descarga el tramo entero. El funding de
-MID_FUND_SHORT solo cubre la ventana del z-score (90 velas de 4h), no todo
-el histórico. El solape reescribe la última vela, que pudo quedar a medias.
+Si no hay caché, o está rota, se descarga el tramo entero. El solape
+reescribe la última vela, que pudo quedar a medias. La vela en formación
+no se guarda.
 """
 import json
-import subprocess
 from pathlib import Path
 
 from seg_live.pace import HOUR_MS
 
 OVERLAP_HOURS = 2
 FUND_OVERLAP_HOURS = 8
-# rolling(90) sobre la vela de 4h. Un día de más cubre el borde de las 8h.
-FUND_LOOKBACK_HOURS = 90 * 4 + 24
 CANDLE_KEEP = 4500 + 72
 CANDLE_WIDTH = 6
 FUND_WIDTH = 2
@@ -167,27 +164,3 @@ def write_cache(path, data):
     tmp.replace(file)
 
 
-def _show(parent, git_path):
-    shown = subprocess.run(
-        ["git", "show", f"{parent}:{git_path}"],
-        capture_output=True,
-    )
-    if shown.returncode != 0 or not shown.stdout:
-        return None
-    try:
-        data = json.loads(shown.stdout.decode("utf-8"))
-    except json.JSONDecodeError:
-        return None
-    return data if cache_ok(data) else None
-
-
-def merge_market_file(path, parent, git_path="seg_live/market.json"):
-    """Reescribe la caché unida a la del padre. Una caché rota no pisa la buena."""
-    file = Path(path)
-    local = read_cache(file)
-    remote = _show(parent, git_path)
-    if local is None and remote is None:
-        return None
-    merged = merge_market(local or empty_cache(), remote or empty_cache())
-    write_cache(file, merged)
-    return merged

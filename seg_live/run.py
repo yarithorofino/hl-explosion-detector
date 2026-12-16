@@ -247,6 +247,18 @@ def build_market(now, cache=None, persist=None):
     store = cache if cache is not None else read_cache(_cache_path())
     if store is None:
         store = empty_cache()
+    if persist is None:
+        persist = bool((os.environ.get("SEG_LIVE_BASE") or "").strip())
+
+    def _flush():
+        """Escritura atómica. Una pasada cortada conserva las monedas ya hechas."""
+        if not persist:
+            return
+        try:
+            write_cache(_cache_path(), store)
+        except OSError:
+            errors.append("no se pudo guardar la caché de velas")
+
     frames = {}
     forming = {}
     errors = []
@@ -261,20 +273,22 @@ def build_market(now, cache=None, persist=None):
                     overlap_ms=OVERLAP_HOURS * 3_600_000,
                 )
                 raw = hl.candles(coin, "1h", fetch_ms, end_ms + 3_600_000, now_ms=now_ms)
-                fresh = drop_open_rows(_df_to_rows(raw), now_ms)
+                fresh = _df_to_rows(raw)
                 rows = merge_rows(cached, fresh, CANDLE_WIDTH) if incremental else fresh
-                rows = drop_open_rows(rows, now_ms)
-                if not series_ok(rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS):
+                closed_rows = drop_open_rows(rows, now_ms)
+                if not series_ok(closed_rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS):
                     raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000, now_ms=now_ms)
-                    rows = drop_open_rows(_df_to_rows(raw), now_ms)
+                    rows = _df_to_rows(raw)
+                    closed_rows = drop_open_rows(rows, now_ms)
                 if (
-                    not rows
-                    or not has_close_at_floor(rows, now_ms)
-                    or not series_ok(rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS)
+                    not closed_rows
+                    or not has_close_at_floor(closed_rows, now_ms)
+                    or not series_ok(closed_rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS)
                 ):
                     errors.append(f"{coin}: sin la vela que acaba de cerrar")
                     failed.append(coin)
                     continue
+                # split_closed ve la vela en formación: de ahí sale la apertura.
                 closed, open_px = hl.split_closed(_rows_to_df(rows), now_ts, "1h")
                 if closed is None or len(closed) < 1500:
                     errors.append(f"{coin}: sin velas suficientes")
@@ -282,7 +296,7 @@ def build_market(now, cache=None, persist=None):
                     continue
                 closed = closed.copy()
                 closed["qv"] = closed.v * closed.c
-                put_coin(store, coin, candles=rows)
+                put_coin(store, coin, candles=closed_rows)
                 fund = None
                 if need_fund and seg == "midcaps":
                     try:
@@ -305,16 +319,11 @@ def build_market(now, cache=None, persist=None):
                     frames[coin][tf] = frame(closed, tf, fund if tf == "4h" or seg == "midcaps" else None)
                 if open_px is not None:
                     forming[coin] = open_px
+                _flush()
             except Exception as exc:
                 errors.append(f"{coin}: {_error_publico(exc)}")
                 failed.append(coin)
-    if persist is None:
-        persist = bool((os.environ.get("SEG_LIVE_BASE") or "").strip())
-    if persist:
-        try:
-            write_cache(_cache_path(), store)
-        except OSError:
-            errors.append("no se pudo guardar la caché de velas")
+    _flush()
     return frames, forming, errors, failed
 
 

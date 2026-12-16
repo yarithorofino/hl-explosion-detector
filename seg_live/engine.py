@@ -1470,6 +1470,8 @@ def run_once(
             rec = {"open": [], "done": [], "gen": ""}
         rec["gen"] = pass_gen
         rec["open"] = [c for c in rec["open"] if c not in rec["done"]]
+        if rec["open"]:
+            rec["pending_alert"] = True
         state["coin_gaps"][key] = rec
         return rec
 
@@ -1498,6 +1500,17 @@ def run_once(
         still = [c for c in opened if c in failed or not (frames.get(c))]
         ready = [c for c in opened if c not in still]
         if age > RECOVER:
+            if ready:
+                batch = signals_on_close(frames, _stamp(key), start=start, index=sig_index)
+                for sig in batch:
+                    if sig["coin"] not in ready or sig["event_id"] in state["sent"]:
+                        continue
+                    notice(
+                        "signal_missed", "retraso", sig,
+                        delay_s=int((_stamp(now) - signal_close_time(sig)).total_seconds()),
+                    )
+                _mark_done(key, ready)
+                rec = state["coin_gaps"][key]
             if still:
                 notice(
                     "signal_missed", "sin_velas", hour=key,
@@ -1510,6 +1523,7 @@ def run_once(
                     if coin not in rec["done"]:
                         rec["done"].append(coin)
             rec["open"] = []
+            rec["pending_alert"] = False
             return
         if ready:
             if late_hour:
