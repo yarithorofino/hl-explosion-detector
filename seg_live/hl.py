@@ -89,6 +89,7 @@ def meta_map():
         out[name] = {
             "szDecimals": int(asset.get("szDecimals", 0)),
             "maxLeverage": int(asset.get("maxLeverage", 1)),
+            "isDelisted": bool(asset.get("isDelisted")),
         }
     return out
 

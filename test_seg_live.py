@@ -528,12 +528,12 @@ class ConfigTests(unittest.TestCase):
 
 
 class PairMapTests(unittest.TestCase):
-    def test_all_thirty_one_coins_use_the_cabinet_pair(self):
+    def test_all_pilot_coins_use_the_cabinet_pair(self):
         cfg = json.loads((Path(__file__).resolve().parent / "seg_live" / "config.json").read_text())
         self.assertTrue(cfg["include_pair"])
         self.assertEqual(cfg["pair_field"], "pair")
         coins = all_coins()
-        self.assertEqual(len(coins), 31)
+        self.assertEqual(len(coins), 30)
         self.assertEqual(set(cfg["pair_codes"]), set(coins))
         for coin in coins:
             expected = f"{coin.upper()}-USDC"
@@ -566,7 +566,7 @@ class PairMapTests(unittest.TestCase):
         secret = "ENTER-LONG_HYPERLIQUID_MULTIPLE-PAIRS_BOT_1H_" + "a" * 16
         codes = {"BTC": {"enter_long": secret, "enter_short": secret, "exit_long": secret, "exit_short": secret}}
         lines = pair_checklist(codes, all_coins(), {"BTC": "BTC-USDC", "kPEPE": "KPEPE-USDC"})
-        self.assertEqual(len(lines), 31)
+        self.assertEqual(len(lines), 30)
         btc = next(line for line in lines if line.startswith("par BTC "))
         pepe = next(line for line in lines if line.startswith("par kPEPE "))
         self.assertIn("BTC-USDC", btc)
@@ -1657,7 +1657,7 @@ class PaceAndWalletTests(unittest.TestCase):
         start_ms = int((START - pd.Timedelta(hours=WARMUP_HOURS)).timestamp() * 1000)
         end_ms = int(now.timestamp() * 1000) + 3_600_000
         coins = all_coins()
-        self.assertEqual(len(coins), 31)
+        self.assertEqual(len(coins), 30)
         candle_pages = candle_page_weights(start_ms, end_ms)
         fund_from = START - pd.Timedelta(days=45)
         fund_hours = int((now - fund_from) / pd.Timedelta(hours=1))
@@ -1674,7 +1674,7 @@ class PaceAndWalletTests(unittest.TestCase):
             info_weight("meta"),
         ]
         full = head + candle_pages * len(coins) + fund_pages * midcaps
-        # Sin la página vacía de más (31 × 20). Dos velas de solape y el funding nuevo.
+        # Sin la página vacía de más (30 × 20). Dos velas de solape y el funding nuevo.
         normal = head + [info_weight("candleSnapshot", 2)] * len(coins)
         normal += [info_weight("fundingHistory", 8)] * midcaps
         request_s = 0.3
@@ -1698,7 +1698,7 @@ class PaceAndWalletTests(unittest.TestCase):
             "first_weight": sum(full),
             "guard_per_min": GUARD_WEIGHT_PER_MINUTE,
         }
-        self.assertEqual(sum(normal), 987)
+        self.assertEqual(sum(normal), 966)
         self.assertLess(normal_s, 120)
         self.assertLess(first_s, 600)
 
@@ -1785,7 +1785,7 @@ class PaceAndWalletTests(unittest.TestCase):
             order.append("wallet")
             return [], {}
 
-        def bm(now):
+        def bm(now, skip=None):
             order.append("velas")
             return {}, {}, [], []
 
@@ -2919,6 +2919,199 @@ class LowSeverityTests(unittest.TestCase):
         finally:
             PACE.limit = previous_limit
             PACE.events.clear()
+
+
+class DelistedTests(unittest.TestCase):
+    cfg = {"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05}
+
+    def test_meta_map_reads_is_delisted(self):
+        from seg_live.hl import meta_map
+        payload = {"universe": [
+            {"name": "BTC", "szDecimals": 5, "maxLeverage": 40, "isDelisted": False},
+            {"name": "PNUT", "szDecimals": 1, "maxLeverage": 3, "isDelisted": True},
+        ]}
+        with patch("seg_live.hl.post", return_value=payload):
+            got = meta_map()
+        self.assertFalse(got["BTC"]["isDelisted"])
+        self.assertTrue(got["PNUT"]["isDelisted"])
+        self.assertEqual(got["PNUT"]["maxLeverage"], 3)
+
+    def test_delisted_coin_alerts_once_and_resets_when_listed(self):
+        hour = "2026-12-16T14:00:00Z"
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T13:00:00Z", hour]
+        state["coin_gaps"] = {
+            hour: {"open": ["FARTCOIN"], "done": [], "gen": hour, "pending_alert": True},
+        }
+        state["coin_fail_notice"] = {"FARTCOIN": "2026-12-16T14:10:00Z"}
+        alerts = []
+
+        def once(now, current, names):
+            alerts.clear()
+            return run_once(
+                frames={}, forming=None, now=now, state=current, dry_run=True,
+                failed_coins=["FARTCOIN"], delisted=names, alerter=alerts.append,
+                config=self.cfg,
+            )
+
+        first = once(datetime(2026, 12, 16, 16, 10, tzinfo=timezone.utc), state, ["FARTCOIN"])
+        listed = [a for a in alerts if a.get("type") == "coin_delisted"]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0].get("coins"), ["FARTCOIN"])
+        self.assertNotIn("priority", listed[0])
+        self.assertFalse(any(a.get("type") == "signal_missed" for a in alerts))
+        self.assertNotIn("FARTCOIN", first["state"]["coin_fail_notice"])
+        gap = first["state"]["coin_gaps"].get(hour) or {}
+        self.assertNotIn("FARTCOIN", gap.get("open") or [])
+        self.assertEqual(first["state"]["positions"], [])
+        second = once(datetime(2026, 12, 16, 17, 10, tzinfo=timezone.utc), first["state"], ["FARTCOIN"])
+        self.assertEqual([a for a in alerts if a.get("type") == "coin_delisted"], [])
+        relisted = once(datetime(2026, 12, 16, 18, 10, tzinfo=timezone.utc), second["state"], [])
+        self.assertNotIn("FARTCOIN", relisted["state"]["delisted_notice"])
+        self.assertEqual(
+            relisted["state"]["delisted_relist"].get("FARTCOIN"), "2026-12-16T18:10:00Z",
+        )
+        remote = {"delisted_notice": {"FARTCOIN": "2026-12-16T16:10:00Z"}}
+        merged = merge_live(relisted["state"], remote)
+        self.assertNotIn("FARTCOIN", merged["delisted_notice"])
+        self.assertIn("FARTCOIN", merged["delisted_relist"])
+        merge_into(merged, remote)
+        self.assertNotIn("FARTCOIN", merged["delisted_notice"])
+        again = once(datetime(2026, 12, 16, 19, 10, tzinfo=timezone.utc), merged, ["FARTCOIN"])
+        self.assertEqual(len([a for a in alerts if a.get("type") == "coin_delisted"]), 1)
+        self.assertEqual(again["state"]["delisted_notice"].get("FARTCOIN"), "2026-12-16T19:10:00Z")
+
+    def test_delisted_coin_does_not_open_an_entry(self):
+        sig = _signal("FARTCOIN", "MEM_RSI_SHORT", pd.Timestamp("2026-12-16 15:00", tz="UTC"))
+        sig["segment"] = "memes"
+        alerts = []
+        bar = _bar(pd.Timestamp("2026-12-16 15:00", tz="UTC"), 1.0)
+        with patch("seg_live.engine.collect_signals", return_value=[sig]):
+            result = run_once(
+                frames={"FARTCOIN": {"1h": bar}},
+                forming={"FARTCOIN": (pd.Timestamp("2026-12-16 16:00", tz="UTC"), 1.01)},
+                now=datetime(2026, 12, 16, 16, 10, tzinfo=timezone.utc),
+                state=empty_state(), dry_run=True, delisted=["FARTCOIN"],
+                alerter=alerts.append, config=self.cfg,
+                sz={"FARTCOIN": {"szDecimals": 1, "maxLeverage": 3}},
+            )
+        self.assertEqual(result["payloads"], [])
+        self.assertEqual(result["state"]["positions"], [])
+        self.assertFalse(any(a.get("type") == "signal_missed" for a in alerts))
+        self.assertEqual(len([a for a in alerts if a.get("type") == "coin_delisted"]), 1)
+
+    def test_open_position_in_a_delisted_coin_is_high_priority(self):
+        state = empty_state()
+        state["positions"] = [{
+            "event_id": "e-pnut",
+            "strategy": "MEM_RSI_SHORT",
+            "coin": "PNUT",
+            "side": -1,
+            "side_name": "short",
+            "size": 12.0,
+            "dry_run": True,
+            "tf": "1h",
+            "exit_rule": "X3",
+            "entry": 1.0,
+            "atr": 0.1,
+            "signal_time": "2026-12-16T12:00:00Z",
+        }]
+        alerts = []
+        result = run_once(
+            frames={}, forming=None,
+            now=datetime(2026, 12, 16, 16, 10, tzinfo=timezone.utc),
+            state=state, dry_run=True, delisted=["PNUT"],
+            alerter=alerts.append, config=self.cfg,
+        )
+        listed = [a for a in alerts if a.get("type") == "coin_delisted"]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["coins"], ["PNUT"])
+        self.assertEqual(listed[0]["strategy"], "MEM_RSI_SHORT")
+        self.assertEqual(listed[0]["side"], "short")
+        self.assertEqual(listed[0]["size"], 12.0)
+        self.assertEqual(listed[0]["priority"], "high")
+        self.assertEqual(result["payloads"], [])
+        self.assertEqual(result["state"]["positions"][0]["coin"], "PNUT")
+        self.assertTrue(any("con posición" in line for line in result["logs"]))
+
+    def test_legacy_pnut_state_is_pruned_without_a_missed_signal(self):
+        self.assertNotIn("PNUT", all_coins())
+        cfg = json.loads((Path(__file__).resolve().parent / "seg_live" / "config.json").read_text())
+        self.assertNotIn("PNUT", cfg["pair_codes"])
+        hour = "2026-12-16T14:00:00Z"
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T13:00:00Z", hour]
+        state["coin_gaps"] = {
+            hour: {"open": ["PNUT", "DOGE"], "done": ["PNUT"], "gen": hour, "pending_alert": True},
+        }
+        state["coin_fail_notice"] = {"PNUT": "2026-12-16T14:10:00Z", "DOGE": "2026-12-16T14:10:00Z"}
+        alerts = []
+        result = run_once(
+            frames={}, forming=None,
+            now=datetime(2026, 12, 16, 16, 10, tzinfo=timezone.utc),
+            state=state, dry_run=True, failed_coins=["PNUT", "DOGE"],
+            alerter=alerts.append, config=self.cfg,
+        )
+        self.assertNotIn("PNUT", result["state"]["coin_fail_notice"])
+        self.assertIn("DOGE", result["state"]["coin_fail_notice"])
+        gap = result["state"]["coin_gaps"].get(hour) or {}
+        self.assertNotIn("PNUT", gap.get("open") or [])
+        self.assertNotIn("PNUT", gap.get("done") or [])
+        self.assertIn("DOGE", (gap.get("open") or []) + (gap.get("done") or []))
+        self.assertFalse(any(
+            a.get("type") == "signal_missed" and "PNUT" in (a.get("coins") or [])
+            for a in alerts
+        ))
+        self.assertFalse(any(a.get("type") == "coin_delisted" for a in alerts))
+
+    def test_alert_body_names_the_coins(self):
+        from seg_live.run import alert_guard
+        with patch("seg_guard.watch.post_alert", return_value="ok") as sent:
+            alert_guard({
+                "type": "signal_missed",
+                "reason": "sin_velas",
+                "coins": ["FARTCOIN", "WIF"],
+                "hour": "2026-12-16T14:00:00Z",
+                "dry_run": True,
+                "at": "2026-12-16T16:05:00Z",
+            })
+            alert_guard({
+                "type": "coin_delisted",
+                "coin": "PNUT",
+                "coins": ["PNUT"],
+                "strategy": "MEM_RSI_SHORT",
+                "side": "short",
+                "size": 12,
+                "priority": "high",
+                "dry_run": True,
+            })
+        missed = sent.call_args_list[0].args[0]
+        named = sent.call_args_list[1].args[0]
+        self.assertEqual(missed["coins"], ["FARTCOIN", "WIF"])
+        self.assertEqual(named["coins"], ["PNUT"])
+        self.assertEqual(named["strategy"], "MEM_RSI_SHORT")
+        self.assertEqual(named["side"], "short")
+        self.assertEqual(named["size"], 12)
+        self.assertEqual(named["priority"], "high")
+
+    def test_build_market_does_not_download_a_delisted_coin(self):
+        from seg_live.run import build_market
+        calls = []
+
+        def candles(coin, interval, start_ms, end_ms, now_ms=None):
+            calls.append(coin)
+            raise AssertionError(coin)
+
+        with patch("seg_live.hl.candles", side_effect=candles):
+            frames, forming, errors, failed = build_market(
+                datetime(2026, 12, 16, 16, 10, tzinfo=timezone.utc),
+                persist=False,
+                skip=all_coins(),
+            )
+        self.assertEqual(calls, [])
+        self.assertEqual(frames, {})
+        self.assertEqual(failed, [])
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

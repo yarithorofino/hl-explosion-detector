@@ -78,6 +78,10 @@ def migrate_state(state):
         state["coin_fail_notice"] = {}
     if not isinstance(state.get("coin_fail_recovered"), dict):
         state["coin_fail_recovered"] = {}
+    if not isinstance(state.get("delisted_notice"), dict):
+        state["delisted_notice"] = {}
+    if not isinstance(state.get("delisted_relist"), dict):
+        state["delisted_relist"] = {}
     return state
 
 
@@ -322,6 +326,12 @@ def merge_into(state, disk):
     )
     state["coin_fail_notice"] = notices_out
     state["coin_fail_recovered"] = recovered_out
+    listed_out, relist_out = _merge_fail_clocks(
+        disk.get("delisted_notice"), state.get("delisted_notice"),
+        disk.get("delisted_relist"), state.get("delisted_relist"),
+    )
+    state["delisted_notice"] = listed_out
+    state["delisted_relist"] = relist_out
     ids = {p.get("event_id") for p in state.get("positions") or []}
     for pos in disk.get("positions") or []:
         if not isinstance(pos, dict):
@@ -367,6 +377,12 @@ def merge_live(local, remote):
     )
     out["coin_fail_notice"] = notices_out
     out["coin_fail_recovered"] = recovered_out
+    listed_out, relist_out = _merge_fail_clocks(
+        remote.get("delisted_notice"), local.get("delisted_notice"),
+        remote.get("delisted_relist"), local.get("delisted_relist"),
+    )
+    out["delisted_notice"] = listed_out
+    out["delisted_relist"] = relist_out
     out.pop("_stale_gap_alerts", None)
     out["positions"] = kept
     out["closed"] = list(closed.values())[-500:]

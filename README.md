@@ -369,8 +369,8 @@ Ejemplo con códigos falsos:
    - **Fuente de la señal** (`signalSource`): `trading_view` u `other`. Las dos aceptan el JSON y no piden una IP fija. No uses `custom`: GitHub Actions cambia de IP en cada ejecución y `custom` exige una IP aprobada. La fuente del bot tiene que ser la misma que la de la URL (`/bot/trading_view` o `/bot/other`).
    - **Formato de alerta** (`alertSettingsType`): `advanced_json`. El tamaño, el stop y el objetivo van en cada aviso, no en el bot.
    - Exchange: Hyperliquid perpetuos, el perfil del wallet nuevo.
-   - Pares: hasta 10 por bot. Los códigos de acción son del bot (`ENTER-LONG_HYPERLIQUID_MULTIPLE-PAIRS_<BOT>_1H_<hash>`), no de cada par. Las monedas de un mismo bot repiten esos cuatro códigos en `WT_ACTION_CODES`. El JSON lleva `"pair": "BTC-USDC"` (y `KPEPE-USDC`, `KBONK-USDC`, `KSHIB-USDC`, `KFLOKI-USDC` para las que en el motor empiezan por k minúscula). El mapa está en `pair_codes` de `seg_live/config.json`, con `include_pair` en true. El bot de 3x lleva MEME, BOME, POPCAT, PNUT y ATOM; el resto se reparte en los otros tres.
-   - Apalancamiento **5** y `leverageBy` = **value**. Si lo dejas en `cost`, WunderTrading multiplica el tamaño por el apalancamiento y la posición queda cinco veces demasiado grande. En el wallet de Hyperliquid, el apalancamiento tiene que alcanzar ese 5 donde el mercado lo permita. POPCAT, BOME, MEME y PNUT llegan a 3; el motor recorta el nocional a ese tope. WIF, kFLOKI, OP, INJ, TIA, LDO y ATOM llegan a 5.
+   - Pares: hasta 10 por bot. Los códigos de acción son del bot (`ENTER-LONG_HYPERLIQUID_MULTIPLE-PAIRS_<BOT>_1H_<hash>`), no de cada par. Las monedas de un mismo bot repiten esos cuatro códigos en `WT_ACTION_CODES`. El JSON lleva `"pair": "BTC-USDC"` (y `KPEPE-USDC`, `KBONK-USDC`, `KSHIB-USDC`, `KFLOKI-USDC` para las que en el motor empiezan por k minúscula). El mapa está en `pair_codes` de `seg_live/config.json`, con `include_pair` en true. El bot de 3x lleva MEME, BOME, POPCAT y ATOM; el resto se reparte en los otros tres.
+   - Apalancamiento **5** y `leverageBy` = **value**. Si lo dejas en `cost`, WunderTrading multiplica el tamaño por el apalancamiento y la posición queda cinco veces demasiado grande. En el wallet de Hyperliquid, el apalancamiento tiene que alcanzar ese 5 donde el mercado lo permita. POPCAT, BOME y MEME llegan a 3; el motor recorta el nocional a ese tope. WIF, kFLOKI, OP, INJ, TIA, LDO y ATOM llegan a 5.
    - `multipleEntries`: false. `swingTrade`: false. `dynamicPair`: false si usas un código por moneda. `maxOpenPositions`: 6.
    - El timeframe del bot (1H) solo entra en el nombre del código. No decide la señal: eso lo hace este programa.
 3. En Alertas, copia la URL al secreto `WT_WEBHOOK_URL` y los códigos al secreto `WT_ACTION_CODES`.
@@ -481,7 +481,7 @@ La documentación oficial no cierra el nombre de esa clave. En [UpsertSignalBot]
 
 La fuente `other` publica una URL común, `/bot/other`, y el `code` elige el bot. Cuatro bots no exigen cuatro URL. Si el cabinet enseñara una distinta, el secreto opcional `WT_WEBHOOK_URLS` es un JSON `{"BTC": "https://...", "*": "https://..."}`.
 
-En ensayo, cada pasada del motor y cada turno del vigilante imprimen las 31 monedas: `par kPEPE -> KPEPE-USDC códigos=sí` o `códigos=no, faltan ...`. El código en sí no sale.
+En ensayo, cada pasada del motor y cada turno del vigilante imprimen las 30 monedas: `par kPEPE -> KPEPE-USDC códigos=sí` o `códigos=no, faltan ...`. El código en sí no sale.
 
 Para comprobar el campo del par, lanza a mano **Actions → Prueba de par WunderTrading** (no tiene horario).
 Manda solo `exit_long` y `exit_short` de cada moneda. `coin` puede ser una lista (`BTC,AVAX,NEAR,MEME`); el par sale del mapa salvo que pidas una sola moneda con valor explícito.

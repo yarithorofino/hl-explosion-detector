@@ -25,6 +25,7 @@ from seg_live.spec import (
     PILOT,
     RISK_PCT,
     SEGMENTS,
+    all_coins,
     WARN_DD_R,
 )
 from seg_live.state_io import CLAIM_TTL_SECONDS, merge_into, migrate_state
@@ -68,6 +69,8 @@ def empty_state():
         "coin_gaps": {},
         "coin_fail_notice": {},
         "coin_fail_recovered": {},
+        "delisted_notice": {},
+        "delisted_relist": {},
     }
 
 
@@ -946,6 +949,7 @@ def run_once(
     marks=None,
     alerter=None,
     failed_coins=None,
+    delisted=None,
 ):
     """Procesa salidas y, si caben, entradas. `sender` hace el POST; en ensayo no se llama.
 
@@ -956,6 +960,8 @@ def run_once(
     cfg = _cfg(config)
     state = state or empty_state()
     migrate_state(state)
+    universe = set(all_coins())
+    delisted_set = None if delisted is None else {str(c) for c in delisted if c}
     logs = []
     payloads = []
     fill_notes = []
@@ -1207,6 +1213,8 @@ def run_once(
     hold_hour = {"retry": False}
 
     def consider(sig, *, late):
+        if delisted_set is not None and sig["coin"] in delisted_set:
+            return
         eid = sig["event_id"]
         label = f"{sig['strategy']} {sig['coin']}"
         slot = slot_key(sig["strategy"], sig["coin"], sig["signal_time"])
@@ -1445,7 +1453,10 @@ def run_once(
             f"riesgo={sized['risk_usd']:.2f}"
         )
 
-    failed = [c for c in (failed_coins or []) if c]
+    failed = [
+        c for c in (failed_coins or [])
+        if c and c in universe and (delisted_set is None or c not in delisted_set)
+    ]
     state.setdefault("coin_gaps", {})
     pass_gen = _iso(now)
 
@@ -1627,6 +1638,109 @@ def run_once(
         rec["open"] = [c for c in still if c not in rec["done"]]
         rec["pending_alert"] = bool(rec["open"])
 
+    def _retire(coin):
+        if coin not in universe:
+            return True
+        return delisted_set is not None and coin in delisted_set
+
+    def _drop_retired_gaps():
+        """Una moneda delistada o que ya no está en el piloto no genera hueco ni sin_velas."""
+        from seg_live.state_io import _gap_record
+        gaps = state.get("coin_gaps") or {}
+        for hour, raw in list(gaps.items()):
+            rec = _gap_record(raw)
+            rec["open"] = [c for c in rec["open"] if not _retire(c)]
+            rec["done"] = [c for c in rec["done"] if not _retire(c)]
+            rec["pending_alert"] = bool(rec["open"])
+            if rec["open"] or rec["done"]:
+                gaps[hour] = rec
+            else:
+                gaps.pop(hour, None)
+        for key in ("coin_fail_notice", "coin_fail_recovered"):
+            book = state.get(key)
+            if not isinstance(book, dict):
+                continue
+            for coin in list(book):
+                if _retire(coin):
+                    book.pop(coin, None)
+        bag = state.get("_stale_gap_alerts")
+        if isinstance(bag, list):
+            kept_bag = []
+            for item in bag:
+                if not isinstance(item, dict):
+                    continue
+                coins = [c for c in (item.get("coins") or []) if c and not _retire(c)]
+                if not coins:
+                    continue
+                row = dict(item)
+                row["coins"] = coins
+                kept_bag.append(row)
+            state["_stale_gap_alerts"] = kept_bag
+
+    def _sync_delisted():
+        """Un aviso por moneda. Si vuelve a listarse, el siguiente delistado avisa otra vez."""
+        if delisted_set is None:
+            return
+        notice_book = state.setdefault("delisted_notice", {})
+        relist_book = state.setdefault("delisted_relist", {})
+        for coin in list(notice_book):
+            if coin in delisted_set:
+                continue
+            relist_book[coin] = _iso(now)
+            notice_book.pop(coin, None)
+            logs.append(f"{coin} vuelve a estar listada")
+        watched = set(delisted_set) & universe
+        for pos in state.get("positions") or []:
+            coin = pos.get("coin")
+            if coin and coin in delisted_set:
+                watched.add(coin)
+        for coin in sorted(watched):
+            last = notice_book.get(coin)
+            healed = relist_book.get(coin)
+            if last and (not healed or str(last) > str(healed)):
+                continue
+            positions = [p for p in (state.get("positions") or []) if p.get("coin") == coin]
+            row = {
+                "source": "seg_guard",
+                "type": "coin_delisted",
+                "coin": coin,
+                "coins": [coin],
+                "reason": "delisted",
+                "dry_run": bool(dry_run),
+                "at": _iso(now),
+            }
+            if positions:
+                pos = positions[0]
+                row["strategy"] = pos.get("strategy")
+                row["side"] = pos.get("side_name")
+                row["size"] = pos.get("size")
+                row["priority"] = "high"
+                row["positions"] = [
+                    {
+                        "strategy": p.get("strategy"),
+                        "side": p.get("side_name"),
+                        "size": p.get("size"),
+                        "dry_run": bool(p.get("dry_run")),
+                    }
+                    for p in positions
+                ]
+                logs.append(
+                    f"coin_delisted {coin} con posición {pos.get('strategy')} "
+                    f"{pos.get('side_name')} tamaño={pos.get('size')}"
+                )
+            else:
+                logs.append(f"coin_delisted {coin}")
+            notices.append(row)
+            if alerter is not None:
+                try:
+                    alerter(dict(row))
+                except Exception as exc:
+                    logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+            notice_book[coin] = _iso(now)
+            relist_book.pop(coin, None)
+
+    _drop_retired_gaps()
+    _sync_delisted()
     _emit_stale_gaps()
 
     for close_t in iter_close_hours(now):
@@ -1641,6 +1755,8 @@ def run_once(
                 logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
             continue
         _merge_saved_claims(state)
+        _drop_retired_gaps()
+        _sync_delisted()
         _emit_stale_gaps()
         gaps = _open_of(key)
         if key in (state.get("bars_done") or []) and not gaps:

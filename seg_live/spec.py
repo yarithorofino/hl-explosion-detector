@@ -11,7 +11,7 @@ EXITS = {
 
 SEGMENTS = {
     "majors": ["BTC", "ETH", "SOL", "BNB", "XRP", "ADA"],
-    "memes": ["DOGE", "kPEPE", "kBONK", "WIF", "kSHIB", "kFLOKI", "POPCAT", "BOME", "FARTCOIN", "PNUT", "MEME"],
+    "memes": ["DOGE", "kPEPE", "kBONK", "WIF", "kSHIB", "kFLOKI", "POPCAT", "BOME", "FARTCOIN", "MEME"],
     "midcaps": ["AVAX", "DOT", "LINK", "NEAR", "OP", "ARB", "AAVE", "UNI", "INJ", "SUI", "TIA", "ENA", "LDO", "ATOM"],
 }
 
