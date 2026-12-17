@@ -234,7 +234,7 @@ def _df_to_rows(df):
     return out
 
 
-def build_market(now, cache=None, persist=None):
+def build_market(now, cache=None, persist=None, skip=None):
     now_ts = pd.Timestamp(now)
     if now_ts.tzinfo is None:
         now_ts = now_ts.tz_localize("UTC")
@@ -272,9 +272,12 @@ def build_market(now, cache=None, persist=None):
     forming = {}
     errors = []
     failed = []
+    skipped = {c for c in (skip or []) if c}
     try:
         for seg, tfs in need.items():
             for coin in SEGMENTS[seg]:
+                if coin in skipped:
+                    continue
                 try:
                     cached = coin_rows(store, coin, "1h")
                     fetch_ms, incremental = plan_start(
@@ -416,10 +419,10 @@ def load_wallet(sleep=None):
     return None, {}
 
 
-def prepare_pass(now, state):
+def prepare_pass(now, state, skip=None):
     """La wallet se lee antes de bajar velas, para que el peso no la tumbe."""
     wallet, marks = load_wallet()
-    frames, forming, errors, failed = build_market(now)
+    frames, forming, errors, failed = build_market(now, skip=skip)
     pending = any(p.get("fill_status") == "pendiente" for p in (state or {}).get("positions") or [])
     windows = minute_windows(state, now) if pending else {}
     return {
@@ -449,21 +452,44 @@ def alert_guard(event):
         "dry_run": bool(event.get("dry_run")),
         "at": event.get("at"),
     }
+    coins = [c for c in (event.get("coins") or []) if c]
+    if coins:
+        body["coins"] = coins
+    if event.get("strategy"):
+        body["strategy"] = event.get("strategy")
+    if event.get("side"):
+        body["side"] = event.get("side")
+    if event.get("priority"):
+        body["priority"] = event.get("priority")
+    if event.get("size") is not None:
+        body["size"] = event.get("size")
     status = post_alert(body)
     label = event.get("strategy") or event.get("hour") or ""
-    coin = event.get("coin") or ""
+    coin = event.get("coin") or ",".join(coins)
     print(f"alerta {event.get('type')} {label} {coin} {status}")
 
 
 def load_sz():
+    """Decimales y monedas delistadas. Una sola llamada a `meta` (peso 20).
+
+    Si la API no responde, los decimales guardados siguen valiendo y no se
+    toca el aviso de delistado: no se reinicia ni se dispara en falso.
+    """
     base = json.loads(SZ_PATH.read_text(encoding="utf-8")) if SZ_PATH.exists() else {}
     try:
         live = hl.meta_map()
     except Exception:
         print("meta de Hyperliquid no disponible; se usan los decimales guardados")
-        return base
-    base.update(live)
-    return base
+        return base, None
+    delisted = []
+    for name, row in live.items():
+        base[name] = {
+            "szDecimals": row.get("szDecimals", base.get(name, {}).get("szDecimals", 0)),
+            "maxLeverage": row.get("maxLeverage", base.get(name, {}).get("maxLeverage", 1)),
+        }
+        if row.get("isDelisted"):
+            delisted.append(name)
+    return base, delisted
 
 
 def _persist(state, result, cfg, dry, paused):
@@ -526,7 +552,8 @@ def main():
     state = load_state()
     from seg_live.state_io import migrate_state
     migrate_state(state)
-    prepared = prepare_pass(now, state)
+    sz, delisted = load_sz()
+    prepared = prepare_pass(now, state, skip=delisted or ())
     frames = prepared["frames"]
     forming = prepared["forming"]
     errors = prepared["errors"]
@@ -545,7 +572,8 @@ def main():
             state=state,
             config=cfg,
             codes=codes,
-            sz=load_sz(),
+            sz=sz,
+            delisted=delisted,
             dry_run=dry,
             paused=paused,
             kill_reset=os.environ.get("SEG_KILL_RESET") or "",
