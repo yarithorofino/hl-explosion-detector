@@ -66,6 +66,8 @@ def empty_state():
         "notices": {},
         "claims": {},
         "coin_gaps": {},
+        "coin_fail_notice": {},
+        "coin_fail_recovered": {},
     }
 
 
@@ -1468,10 +1470,10 @@ def run_once(
             }
         else:
             rec = {"open": [], "done": [], "gen": ""}
+        rec["pending_alert"] = bool(raw.get("pending_alert")) if isinstance(raw, dict) else False
         rec["gen"] = pass_gen
         rec["open"] = [c for c in rec["open"] if c not in rec["done"]]
-        if rec["open"]:
-            rec["pending_alert"] = True
+        rec["pending_alert"] = bool(rec["open"])
         state["coin_gaps"][key] = rec
         return rec
 
@@ -1484,6 +1486,8 @@ def run_once(
                 rec["done"].append(coin)
             if coin in rec["open"]:
                 rec["open"].remove(coin)
+        if not rec["open"]:
+            rec["pending_alert"] = False
 
     def _note_failed(key):
         if not failed:
@@ -1492,6 +1496,89 @@ def run_once(
         for coin in failed:
             if coin not in rec["done"] and coin not in rec["open"]:
                 rec["open"].append(coin)
+        rec["pending_alert"] = bool(rec["open"])
+
+    fail_due = []
+
+    def _fail_due(coin):
+        last = (state.get("coin_fail_notice") or {}).get(coin)
+        healed = (state.get("coin_fail_recovered") or {}).get(coin)
+        if healed and (not last or str(healed) > str(last)):
+            return True
+        if not last:
+            return True
+        try:
+            return _stamp(now) - _stamp(last) >= pd.Timedelta(hours=24)
+        except (TypeError, ValueError):
+            return True
+
+    def _queue_fail(coins, hour, delay_s=0):
+        for coin in coins:
+            if coin in fail_due or not _fail_due(coin):
+                continue
+            fail_due.append(coin)
+        if coins and fail_due and not getattr(_queue_fail, "hour", None):
+            _queue_fail.hour = hour
+            _queue_fail.delay = int(delay_s)
+
+    def _emit_fail_group():
+        if not fail_due:
+            return
+        notice(
+            "signal_missed", "sin_velas", hour=getattr(_queue_fail, "hour", None) or vela,
+            coins=list(fail_due), delay_s=getattr(_queue_fail, "delay", 0),
+        )
+        book = state.setdefault("coin_fail_notice", {})
+        healed = state.setdefault("coin_fail_recovered", {})
+        for coin in fail_due:
+            book[coin] = _iso(now)
+            healed.pop(coin, None)
+
+    def _note_recovered(coins):
+        book = state.setdefault("coin_fail_notice", {})
+        healed = state.setdefault("coin_fail_recovered", {})
+        for coin in coins:
+            if coin not in book:
+                continue
+            logs.append(f"velas de {coin} recuperadas")
+            book.pop(coin, None)
+            healed[coin] = _iso(now)
+
+    def _emit_stale_gaps():
+        from seg_live.state_io import _gap_keep, _gap_record
+        items = list(state.pop("_stale_gap_alerts", None) or [])
+        seen = {item.get("hour") for item in items if isinstance(item, dict)}
+        for hour, raw in list((state.get("coin_gaps") or {}).items()):
+            rec = _gap_record(raw)
+            if not rec["open"]:
+                continue
+            if _gap_keep(hour, _stamp(now), rec):
+                continue
+            if hour not in seen:
+                items.append({"hour": str(hour), "coins": list(rec["open"])})
+                seen.add(hour)
+            state["coin_gaps"].pop(hour, None)
+        for item in items:
+            coins = [c for c in (item.get("coins") or []) if c]
+            if not coins:
+                continue
+            hour = item.get("hour")
+            try:
+                delay = int((_stamp(now) - _stamp(hour)).total_seconds())
+            except (TypeError, ValueError):
+                delay = 0
+            notice("signal_missed", "sin_velas", hour=hour, coins=coins, delay_s=delay)
+            logs.append(
+                f"hueco viejo hora={hour} monedas={','.join(coins)} motivo=sin_velas"
+            )
+            book = state.setdefault("coin_fail_notice", {})
+            healed = state.setdefault("coin_fail_recovered", {})
+            failing = set(failed)
+            for coin in coins:
+                if coin not in failing and frames.get(coin):
+                    continue
+                book[coin] = _iso(now)
+                healed.pop(coin, None)
 
     def _retry_gaps(key, age, late_hour):
         """Vuelve a mirar solo las monedas abiertas. Las de `done` no se tocan."""
@@ -1512,10 +1599,7 @@ def run_once(
                 _mark_done(key, ready)
                 rec = state["coin_gaps"][key]
             if still:
-                notice(
-                    "signal_missed", "sin_velas", hour=key,
-                    delay_s=int(age.total_seconds()), coins=still,
-                )
+                _queue_fail(still, key, int(age.total_seconds()))
                 logs.append(
                     f"signal_missed hora={key} motivo=sin_velas monedas={','.join(still)}"
                 )
@@ -1541,6 +1625,9 @@ def run_once(
             _mark_done(key, ready)
         rec = state["coin_gaps"][key]
         rec["open"] = [c for c in still if c not in rec["done"]]
+        rec["pending_alert"] = bool(rec["open"])
+
+    _emit_stale_gaps()
 
     for close_t in iter_close_hours(now):
         key = _iso(close_t)
@@ -1554,6 +1641,7 @@ def run_once(
                 logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
             continue
         _merge_saved_claims(state)
+        _emit_stale_gaps()
         gaps = _open_of(key)
         if key in (state.get("bars_done") or []) and not gaps:
             if key == vela:
@@ -1619,6 +1707,9 @@ def run_once(
         _note_failed(key)
         if not hold_hour["retry"]:
             _mark_hour(key)
+
+    _note_recovered([c for c in frames if c not in failed and c in (state.get("coin_fail_notice") or {})])
+    _emit_fail_group()
 
     if gap_rows and alerter is not None:
         try:

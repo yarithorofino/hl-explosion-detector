@@ -24,7 +24,7 @@ from seg_live.engine import (
     run_once,
 )
 from seg_live.run import call_and_persist
-from seg_live.state_io import merge_live, migrate_state
+from seg_live.state_io import merge_into, merge_live, merge_state_file, migrate_state
 from seg_live.maker import chase_fill
 from seg_live.payloads import apply_pair, code_status, dumps, entry_payload, exit_payload, pair_checklist, pair_code
 from seg_live.schedule import bar_key
@@ -2593,12 +2593,12 @@ class RealPathReviewTests(unittest.TestCase):
         self.assertGreaterEqual(GAP_KEEP, timedelta(hours=6))
         self.assertGreaterEqual(GAP_KEEP, timedelta(hours=48))
         hour = "2026-12-16T16:00:00Z"
-        # s6: un hueco abierto de más de 48 h no se poda; uno ya cerrado sí.
+        # s6: un hueco abierto de más de 48 h se poda en el merge.
         late = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
         kept = _merge_coin_gaps(
             {}, {hour: {"open": ["TIA"], "done": [], "gen": "2026-12-16T16:07:00Z"}}, late,
         )
-        self.assertIn("TIA", kept[hour]["open"])
+        self.assertNotIn(hour, kept)
         dropped = _merge_coin_gaps(
             {}, {hour: {"open": [], "done": ["TIA"], "gen": "2026-12-16T16:42:00Z"}}, late,
         )
@@ -2647,6 +2647,278 @@ class RealPathReviewTests(unittest.TestCase):
         ]
         self.assertEqual(len(missed_rows), 1)
         self.assertEqual(named["payloads"], [])
+
+
+class LowSeverityTests(unittest.TestCase):
+    def test_pending_alert_clears_when_the_gap_closes(self):
+        hour = "2026-12-16T16:00:00Z"
+        sig_time = pd.Timestamp("2026-12-16 15:00", tz="UTC")
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T15:00:00Z", hour]
+        state["coin_gaps"] = {
+            hour: {"open": ["TIA"], "done": [], "gen": "2026-12-16T16:07:00Z", "pending_alert": True},
+        }
+        with patch("seg_live.engine.signals_on_close", return_value=[]):
+            result = run_once(
+                frames={"TIA": {"1h": _bar(sig_time, 100.0)}},
+                forming=None,
+                now=datetime(2026, 12, 16, 16, 42, tzinfo=timezone.utc),
+                state=state,
+                dry_run=True,
+                config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+            )
+        rec = result["state"]["coin_gaps"][hour]
+        self.assertEqual(rec["open"], [])
+        self.assertIn("TIA", rec["done"])
+        self.assertFalse(rec["pending_alert"])
+
+    def test_open_gap_older_than_48h_is_alerted_and_pruned(self):
+        now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        hour = "2026-12-16T16:00:00Z"
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T15:00:00Z"]
+        state["coin_gaps"] = {
+            hour: {"open": ["TIA"], "done": [], "gen": "2026-12-16T16:07:00Z", "pending_alert": True},
+        }
+        alerts = []
+        result = run_once(
+            frames={}, forming=None, now=now, state=state, dry_run=True,
+            alerter=alerts.append,
+            config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+        )
+        self.assertTrue(any(
+            a.get("type") == "signal_missed" and a.get("reason") == "sin_velas" and a.get("hour") == hour
+            for a in alerts
+        ))
+        self.assertNotIn(hour, result["state"]["coin_gaps"])
+        self.assertTrue(any("hueco viejo" in line and "TIA" in line for line in result["logs"]))
+
+    def test_sin_velas_is_grouped_and_not_repeated_within_a_day(self):
+        close = "2026-12-16T14:00:00Z"
+        later = "2026-12-16T15:00:00Z"
+
+        def once(now, state, alerts):
+            return run_once(
+                frames={}, forming=None, now=now, state=state, dry_run=True,
+                failed_coins=["BTC", "ETH"], alerter=alerts.append,
+                config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+            )
+
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T13:00:00Z", close]
+        state["coin_gaps"] = {close: ["BTC", "ETH"]}
+        alerts = []
+        first = once(datetime(2026, 12, 16, 17, 30, tzinfo=timezone.utc), state, alerts)
+        sin = [a for a in alerts if a.get("reason") == "sin_velas"]
+        self.assertEqual(len(sin), 1)
+        self.assertCountEqual(sin[0].get("coins") or [], ["BTC", "ETH"])
+        alerts.clear()
+        second = once(datetime(2026, 12, 16, 18, 30, tzinfo=timezone.utc), first["state"], alerts)
+        second["state"]["bars_done"] = list(second["state"]["bars_done"]) + [later]
+        second["state"]["coin_gaps"][later] = {
+            "open": ["BTC", "ETH"], "done": [], "gen": later, "pending_alert": True,
+        }
+        alerts.clear()
+        third = once(datetime(2026, 12, 16, 20, 30, tzinfo=timezone.utc), second["state"], alerts)
+        self.assertEqual([a for a in alerts if a.get("reason") == "sin_velas"], [])
+        book = dict(third["state"]["coin_fail_notice"])
+        book["BTC"] = "2026-12-15T00:00:00Z"
+        third["state"]["coin_fail_notice"] = book
+        fresh = "2026-12-17T16:00:00Z"
+        third["state"]["bars_done"] = list(third["state"]["bars_done"]) + [fresh]
+        third["state"]["coin_gaps"][fresh] = {
+            "open": ["BTC"], "done": [], "gen": fresh, "pending_alert": True,
+        }
+        alerts.clear()
+        warned = once(datetime(2026, 12, 17, 20, 0, tzinfo=timezone.utc), third["state"], alerts)
+        again = [a for a in alerts if a.get("reason") == "sin_velas"]
+        self.assertEqual(len(again), 1)
+        self.assertIn("BTC", again[0].get("coins") or [])
+        healed = run_once(
+            frames={"BTC": {"1h": _bar(pd.Timestamp("2026-12-17 19:00", tz="UTC"), 100.0)}},
+            forming=None,
+            now=datetime(2026, 12, 17, 20, 10, tzinfo=timezone.utc),
+            state=warned["state"],
+            dry_run=True,
+            config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+        )
+        self.assertNotIn("BTC", healed["state"].get("coin_fail_notice") or {})
+        self.assertTrue(any("recuperadas" in line for line in healed["logs"]))
+        relapse = "2026-12-17T19:00:00Z"
+        healed["state"]["bars_done"] = list(healed["state"]["bars_done"]) + [relapse]
+        healed["state"]["coin_gaps"][relapse] = {
+            "open": ["BTC"], "done": [], "gen": relapse, "pending_alert": True,
+        }
+        alerts.clear()
+        once(datetime(2026, 12, 17, 22, 30, tzinfo=timezone.utc), healed["state"], alerts)
+        self.assertEqual(len([a for a in alerts if a.get("reason") == "sin_velas"]), 1)
+
+    def test_recovery_beats_an_older_remote_notice(self):
+        """El aviso remoto de las 18:07 no vuelve después de la recuperación de las 19:07."""
+        cfg = {"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05}
+        hour = "2026-12-16T16:00:00Z"
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T15:00:00Z", hour, "2026-12-16T17:00:00Z"]
+        state["coin_gaps"] = {
+            hour: {"open": ["TIA"], "done": [], "gen": hour, "pending_alert": True},
+        }
+        alerts = []
+        failed = run_once(
+            frames={}, forming=None,
+            now=datetime(2026, 12, 16, 18, 7, tzinfo=timezone.utc),
+            state=state, dry_run=True, failed_coins=["TIA"],
+            alerter=alerts.append, config=cfg,
+        )
+        self.assertEqual(failed["state"]["coin_fail_notice"].get("TIA"), "2026-12-16T18:07:00Z")
+        remote = json.loads(json.dumps(failed["state"]))
+        remote["coin_fail_notice"]["ETH"] = "2026-12-16T18:30:00Z"
+        healed = run_once(
+            frames={"TIA": {"1h": _bar(pd.Timestamp("2026-12-16 18:00", tz="UTC"), 100.0)}},
+            forming=None,
+            now=datetime(2026, 12, 16, 19, 7, tzinfo=timezone.utc),
+            state=failed["state"], dry_run=True, config=cfg,
+        )
+        self.assertNotIn("TIA", healed["state"]["coin_fail_notice"])
+        self.assertEqual(healed["state"]["coin_fail_recovered"].get("TIA"), "2026-12-16T19:07:00Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-b", "detector-state", str(repo)], check=True)
+            (repo / "seg_live").mkdir()
+            (repo / "seg_live" / "state.json").write_text(
+                json.dumps(remote) + "\n", encoding="utf-8",
+            )
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "aviso"], cwd=repo, check=True, env=env)
+            parent = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            local_path = Path(tmp) / "state.json"
+            local_path.write_text(json.dumps(healed["state"]) + "\n", encoding="utf-8")
+            previous = os.getcwd()
+            os.chdir(repo)
+            try:
+                merged = merge_state_file(local_path, parent, "seg_live/state.json")
+            finally:
+                os.chdir(previous)
+        self.assertNotIn("TIA", merged["coin_fail_notice"])
+        self.assertEqual(merged["coin_fail_recovered"].get("TIA"), "2026-12-16T19:07:00Z")
+        self.assertEqual(merged["coin_fail_notice"].get("ETH"), "2026-12-16T18:30:00Z")
+        memory = json.loads(json.dumps(merged))
+        merge_into(memory, remote)
+        self.assertNotIn("TIA", memory["coin_fail_notice"])
+        self.assertEqual(memory["coin_fail_recovered"].get("TIA"), "2026-12-16T19:07:00Z")
+        self.assertEqual(memory["coin_fail_notice"].get("ETH"), "2026-12-16T18:30:00Z")
+        relapse = "2026-12-16T20:00:00Z"
+        memory["bars_done"] = list(memory["bars_done"]) + [relapse]
+        memory["coin_gaps"][relapse] = {
+            "open": ["TIA"], "done": [], "gen": relapse, "pending_alert": True,
+        }
+        alerts.clear()
+        with tempfile.TemporaryDirectory() as base:
+            (Path(base) / "state.json").write_text(json.dumps(remote) + "\n", encoding="utf-8")
+            with patch.dict(os.environ, {"SEG_LIVE_BASE": base}):
+                again = run_once(
+                    frames={}, forming=None,
+                    now=datetime(2026, 12, 16, 22, 7, tzinfo=timezone.utc),
+                    state=memory, dry_run=True, failed_coins=["TIA"],
+                    alerter=alerts.append, config=cfg,
+                )
+        sin = [a for a in alerts if a.get("reason") == "sin_velas" and "TIA" in (a.get("coins") or [])]
+        self.assertEqual(len(sin), 1)
+        self.assertEqual(again["state"]["coin_fail_notice"].get("TIA"), "2026-12-16T22:07:00Z")
+        self.assertNotIn("TIA", again["state"]["coin_fail_recovered"])
+
+    def test_stale_gap_does_not_mark_a_healthy_coin(self):
+        now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        hour = "2026-12-16T16:00:00Z"
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T15:00:00Z"]
+        state["coin_gaps"] = {
+            hour: {"open": ["TIA", "BTC"], "done": [], "gen": hour, "pending_alert": True},
+        }
+        alerts = []
+        result = run_once(
+            frames={"TIA": {"1h": _bar(pd.Timestamp("2026-12-16 15:00", tz="UTC"), 100.0)}},
+            forming=None, now=now, state=state, dry_run=True,
+            failed_coins=["BTC"], alerter=alerts.append,
+            config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+        )
+        sin = [a for a in alerts if a.get("reason") == "sin_velas" and a.get("hour") == hour]
+        self.assertEqual(len(sin), 1)
+        self.assertCountEqual(sin[0].get("coins") or [], ["TIA", "BTC"])
+        self.assertNotIn("TIA", result["state"]["coin_fail_notice"])
+        self.assertEqual(result["state"]["coin_fail_notice"].get("BTC"), "2026-12-20T12:00:00Z")
+
+    def test_cache_flush_every_n_and_a_cut_resumes(self):
+        from seg_live.pace import PACE
+        from seg_live.run import build_market
+        from seg_live.market_cache import read_cache
+        idx = pd.date_range("2026-09-01", periods=1600, freq="h", tz="UTC")
+        now = (idx[-1] + pd.Timedelta(hours=1, minutes=5)).to_pydatetime()
+        now_ms = int(pd.Timestamp(now).timestamp() * 1000)
+        floor_ms = (now_ms // 3_600_000) * 3_600_000
+        PACE.events.clear()
+        previous_limit = PACE.limit
+        PACE.limit = 10 ** 9
+        posts = []
+        cut = {"on": True}
+
+        def post(body, attempts=6):
+            kind = body.get("type")
+            if kind == "fundingHistory":
+                return [
+                    {"time": now_ms - 2 * 3_600_000, "fundingRate": "0.0001"},
+                    {"time": now_ms - 3_600_000, "fundingRate": "0.0001"},
+                ]
+            if kind != "candleSnapshot":
+                return []
+            posts.append(body["req"])
+            coins = []
+            for req in posts:
+                if req["coin"] not in coins:
+                    coins.append(req["coin"])
+            if cut["on"] and len(coins) > 4:
+                raise SystemExit("corte")
+            start = int(body["req"]["startTime"])
+            end = int(body["req"]["endTime"])
+            rows = []
+            t = max(start, int(idx[0].timestamp() * 1000))
+            while t < end and t <= floor_ms and len(rows) < 3000:
+                rows.append({"t": t, "T": t + 3_600_000, "o": "100", "h": "101", "l": "99", "c": "100", "v": "1"})
+                t += 3_600_000
+            return rows
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                env = {"SEG_LIVE_BASE": tmp, "SEG_MARKET_FLUSH_EVERY": "2"}
+                with patch.dict(os.environ, env), patch("seg_live.hl.post", side_effect=post):
+                    with self.assertRaises(SystemExit):
+                        build_market(now)
+                saved = list(read_cache(Path(tmp) / "market.json")["coins"])
+                self.assertGreaterEqual(len(saved), 2)
+                posts.clear()
+                cut["on"] = False
+                with patch.dict(os.environ, env), patch("seg_live.hl.post", side_effect=post):
+                    frames, forming, errors, failed = build_market(now)
+            self.assertTrue(forming)
+            self.assertFalse(failed, errors)
+            full = min(int(req["startTime"]) for req in posts)
+            for coin in saved:
+                starts = [int(req["startTime"]) for req in posts if req["coin"] == coin]
+                self.assertTrue(starts, coin)
+                self.assertGreater(min(starts), full, coin)
+            self.assertTrue(any(req["coin"] == "BTC" for req in posts))
+        finally:
+            PACE.limit = previous_limit
+            PACE.events.clear()
 
 
 if __name__ == "__main__":
