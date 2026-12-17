@@ -469,16 +469,30 @@ def alert_guard(event):
     print(f"alerta {event.get('type')} {label} {coin} {status}")
 
 
+def _meta_known(live):
+    """Un universo vacío, o sin la mayoría de las monedas del piloto, no es fiable."""
+    if not isinstance(live, dict) or not live:
+        return False
+    known = all_coins()
+    if not known:
+        return False
+    found = sum(1 for coin in known if coin in live)
+    return found > len(known) // 2
+
+
 def load_sz():
     """Decimales y monedas delistadas. Una sola llamada a `meta` (peso 20).
 
-    Si la API no responde, los decimales guardados siguen valiendo y no se
-    toca el aviso de delistado: no se reinicia ni se dispara en falso.
+    Si la API no responde, o el universo viene vacío o incompleto, los
+    decimales guardados siguen valiendo y no se toca el aviso de delistado:
+    no se reinicia ni se dispara en falso.
     """
     base = json.loads(SZ_PATH.read_text(encoding="utf-8")) if SZ_PATH.exists() else {}
     try:
         live = hl.meta_map()
     except Exception:
+        live = None
+    if not _meta_known(live):
         print("meta de Hyperliquid no disponible; se usan los decimales guardados")
         return base, None
     delisted = []

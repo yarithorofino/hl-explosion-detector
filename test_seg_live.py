@@ -2936,6 +2936,47 @@ class DelistedTests(unittest.TestCase):
         self.assertTrue(got["PNUT"]["isDelisted"])
         self.assertEqual(got["PNUT"]["maxLeverage"], 3)
 
+    def test_bad_meta_keeps_the_delisted_latch(self):
+        from seg_live.run import load_sz
+        stamp = "2026-12-16T16:10:00Z"
+        base = empty_state()
+        base["delisted_notice"] = {"FARTCOIN": stamp}
+        alerts = []
+        cases = {
+            "exception": RuntimeError("caida"),
+            "empty": {},
+            "empty-universe": {"universe": []},
+            "sparse": {"universe": [{"name": "BTC", "szDecimals": 5, "maxLeverage": 40}]},
+        }
+        for name, payload in cases.items():
+            with self.subTest(name):
+                def post(body, attempts=6, payload=payload):
+                    if isinstance(payload, Exception):
+                        raise payload
+                    return payload
+
+                with patch("seg_live.hl.post", side_effect=post):
+                    _sz, delisted = load_sz()
+                self.assertIsNone(delisted)
+                state = json.loads(json.dumps(base))
+                alerts.clear()
+                result = run_once(
+                    frames={}, forming=None,
+                    now=datetime(2026, 12, 16, 17, 10, tzinfo=timezone.utc),
+                    state=state, dry_run=True, delisted=delisted,
+                    alerter=alerts.append, config=self.cfg,
+                )
+                self.assertEqual(result["state"]["delisted_notice"].get("FARTCOIN"), stamp)
+                self.assertNotIn("FARTCOIN", result["state"].get("delisted_relist") or {})
+                self.assertEqual([a for a in alerts if a.get("type") == "coin_delisted"], [])
+        good = {"universe": [
+            {"name": coin, "szDecimals": 1, "maxLeverage": 5, "isDelisted": coin == "FARTCOIN"}
+            for coin in all_coins()
+        ]}
+        with patch("seg_live.hl.post", return_value=good):
+            _sz, delisted = load_sz()
+        self.assertEqual(delisted, ["FARTCOIN"])
+
     def test_delisted_coin_alerts_once_and_resets_when_listed(self):
         hour = "2026-12-16T14:00:00Z"
         state = empty_state()
