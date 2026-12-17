@@ -76,6 +76,8 @@ def migrate_state(state):
         state["coin_gaps"] = {}
     if not isinstance(state.get("coin_fail_notice"), dict):
         state["coin_fail_notice"] = {}
+    if not isinstance(state.get("coin_fail_recovered"), dict):
+        state["coin_fail_recovered"] = {}
     return state
 
 
@@ -240,17 +242,45 @@ def _merge_coin_gaps(remote, local, now=None, stale=None):
     return out
 
 
-def _merge_fail_notice(remote, local):
-    """La marca más nueva gana: es el reloj del aviso de 'sin velas'."""
-    out = {}
-    for src in (remote, local):
-        if not isinstance(src, dict):
-            continue
-        for coin, stamp in src.items():
-            text = str(stamp or "")
-            if text and text > str(out.get(coin) or ""):
-                out[str(coin)] = text
-    return out
+def _clock(src, coin):
+    if not isinstance(src, dict):
+        return ""
+    return str(src.get(coin) or "")
+
+
+def _later_stamp(left, right):
+    """El texto más nuevo. Vacío no cuenta."""
+    if not left:
+        return right
+    if not right:
+        return left
+    at_left = _parse_at(left)
+    at_right = _parse_at(right)
+    if at_left is None or at_right is None:
+        return left if left >= right else right
+    return left if at_left >= at_right else right
+
+
+def _merge_fail_clocks(remote_notice, local_notice, remote_recovered, local_recovered):
+    """Por moneda gana el evento más nuevo: el aviso o la recuperación.
+
+    Una recuperación local más nueva que el aviso remoto deja la moneda libre.
+    Si no, el aviso viejo volvería en el merge y taparía el fallo siguiente.
+    """
+    coins = set()
+    for src in (remote_notice, local_notice, remote_recovered, local_recovered):
+        if isinstance(src, dict):
+            coins.update(str(coin) for coin in src)
+    notices = {}
+    recovered = {}
+    for coin in coins:
+        note = _later_stamp(_clock(remote_notice, coin), _clock(local_notice, coin))
+        heal = _later_stamp(_clock(remote_recovered, coin), _clock(local_recovered, coin))
+        if note and (not heal or _later_stamp(note, heal) == note):
+            notices[coin] = note
+        elif heal:
+            recovered[coin] = heal
+    return notices, recovered
 
 
 def merge_into(state, disk):
@@ -286,9 +316,12 @@ def merge_into(state, disk):
             if item["hour"] not in seen:
                 bag.append(item)
                 seen.add(item["hour"])
-    state["coin_fail_notice"] = _merge_fail_notice(
+    notices_out, recovered_out = _merge_fail_clocks(
         disk.get("coin_fail_notice"), state.get("coin_fail_notice"),
+        disk.get("coin_fail_recovered"), state.get("coin_fail_recovered"),
     )
+    state["coin_fail_notice"] = notices_out
+    state["coin_fail_recovered"] = recovered_out
     ids = {p.get("event_id") for p in state.get("positions") or []}
     for pos in disk.get("positions") or []:
         if not isinstance(pos, dict):
@@ -328,9 +361,12 @@ def merge_live(local, remote):
     out["notices"] = notices
     out["claims"] = merge_claim_maps(remote.get("claims"), local.get("claims"), sent)
     out["coin_gaps"] = _merge_coin_gaps(remote.get("coin_gaps"), local.get("coin_gaps"))
-    out["coin_fail_notice"] = _merge_fail_notice(
+    notices_out, recovered_out = _merge_fail_clocks(
         remote.get("coin_fail_notice"), local.get("coin_fail_notice"),
+        remote.get("coin_fail_recovered"), local.get("coin_fail_recovered"),
     )
+    out["coin_fail_notice"] = notices_out
+    out["coin_fail_recovered"] = recovered_out
     out.pop("_stale_gap_alerts", None)
     out["positions"] = kept
     out["closed"] = list(closed.values())[-500:]

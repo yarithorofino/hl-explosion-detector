@@ -24,7 +24,7 @@ from seg_live.engine import (
     run_once,
 )
 from seg_live.run import call_and_persist
-from seg_live.state_io import merge_live, migrate_state
+from seg_live.state_io import merge_into, merge_live, merge_state_file, migrate_state
 from seg_live.maker import chase_fill
 from seg_live.payloads import apply_pair, code_status, dumps, entry_payload, exit_payload, pair_checklist, pair_code
 from seg_live.schedule import bar_key
@@ -2752,6 +2752,110 @@ class LowSeverityTests(unittest.TestCase):
         alerts.clear()
         once(datetime(2026, 12, 17, 22, 30, tzinfo=timezone.utc), healed["state"], alerts)
         self.assertEqual(len([a for a in alerts if a.get("reason") == "sin_velas"]), 1)
+
+    def test_recovery_beats_an_older_remote_notice(self):
+        """El aviso remoto de las 18:07 no vuelve después de la recuperación de las 19:07."""
+        cfg = {"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05}
+        hour = "2026-12-16T16:00:00Z"
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T15:00:00Z", hour, "2026-12-16T17:00:00Z"]
+        state["coin_gaps"] = {
+            hour: {"open": ["TIA"], "done": [], "gen": hour, "pending_alert": True},
+        }
+        alerts = []
+        failed = run_once(
+            frames={}, forming=None,
+            now=datetime(2026, 12, 16, 18, 7, tzinfo=timezone.utc),
+            state=state, dry_run=True, failed_coins=["TIA"],
+            alerter=alerts.append, config=cfg,
+        )
+        self.assertEqual(failed["state"]["coin_fail_notice"].get("TIA"), "2026-12-16T18:07:00Z")
+        remote = json.loads(json.dumps(failed["state"]))
+        remote["coin_fail_notice"]["ETH"] = "2026-12-16T18:30:00Z"
+        healed = run_once(
+            frames={"TIA": {"1h": _bar(pd.Timestamp("2026-12-16 18:00", tz="UTC"), 100.0)}},
+            forming=None,
+            now=datetime(2026, 12, 16, 19, 7, tzinfo=timezone.utc),
+            state=failed["state"], dry_run=True, config=cfg,
+        )
+        self.assertNotIn("TIA", healed["state"]["coin_fail_notice"])
+        self.assertEqual(healed["state"]["coin_fail_recovered"].get("TIA"), "2026-12-16T19:07:00Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-b", "detector-state", str(repo)], check=True)
+            (repo / "seg_live").mkdir()
+            (repo / "seg_live" / "state.json").write_text(
+                json.dumps(remote) + "\n", encoding="utf-8",
+            )
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "aviso"], cwd=repo, check=True, env=env)
+            parent = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            local_path = Path(tmp) / "state.json"
+            local_path.write_text(json.dumps(healed["state"]) + "\n", encoding="utf-8")
+            previous = os.getcwd()
+            os.chdir(repo)
+            try:
+                merged = merge_state_file(local_path, parent, "seg_live/state.json")
+            finally:
+                os.chdir(previous)
+        self.assertNotIn("TIA", merged["coin_fail_notice"])
+        self.assertEqual(merged["coin_fail_recovered"].get("TIA"), "2026-12-16T19:07:00Z")
+        self.assertEqual(merged["coin_fail_notice"].get("ETH"), "2026-12-16T18:30:00Z")
+        memory = json.loads(json.dumps(merged))
+        merge_into(memory, remote)
+        self.assertNotIn("TIA", memory["coin_fail_notice"])
+        self.assertEqual(memory["coin_fail_recovered"].get("TIA"), "2026-12-16T19:07:00Z")
+        self.assertEqual(memory["coin_fail_notice"].get("ETH"), "2026-12-16T18:30:00Z")
+        relapse = "2026-12-16T20:00:00Z"
+        memory["bars_done"] = list(memory["bars_done"]) + [relapse]
+        memory["coin_gaps"][relapse] = {
+            "open": ["TIA"], "done": [], "gen": relapse, "pending_alert": True,
+        }
+        alerts.clear()
+        with tempfile.TemporaryDirectory() as base:
+            (Path(base) / "state.json").write_text(json.dumps(remote) + "\n", encoding="utf-8")
+            with patch.dict(os.environ, {"SEG_LIVE_BASE": base}):
+                again = run_once(
+                    frames={}, forming=None,
+                    now=datetime(2026, 12, 16, 22, 7, tzinfo=timezone.utc),
+                    state=memory, dry_run=True, failed_coins=["TIA"],
+                    alerter=alerts.append, config=cfg,
+                )
+        sin = [a for a in alerts if a.get("reason") == "sin_velas" and "TIA" in (a.get("coins") or [])]
+        self.assertEqual(len(sin), 1)
+        self.assertEqual(again["state"]["coin_fail_notice"].get("TIA"), "2026-12-16T22:07:00Z")
+        self.assertNotIn("TIA", again["state"]["coin_fail_recovered"])
+
+    def test_stale_gap_does_not_mark_a_healthy_coin(self):
+        now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        hour = "2026-12-16T16:00:00Z"
+        state = empty_state()
+        state["bars_done"] = ["2026-12-16T15:00:00Z"]
+        state["coin_gaps"] = {
+            hour: {"open": ["TIA", "BTC"], "done": [], "gen": hour, "pending_alert": True},
+        }
+        alerts = []
+        result = run_once(
+            frames={"TIA": {"1h": _bar(pd.Timestamp("2026-12-16 15:00", tz="UTC"), 100.0)}},
+            forming=None, now=now, state=state, dry_run=True,
+            failed_coins=["BTC"], alerter=alerts.append,
+            config={"capital_usd": 300, "risk_pct": 0.0035, "risk_usd": 1.05},
+        )
+        sin = [a for a in alerts if a.get("reason") == "sin_velas" and a.get("hour") == hour]
+        self.assertEqual(len(sin), 1)
+        self.assertCountEqual(sin[0].get("coins") or [], ["TIA", "BTC"])
+        self.assertNotIn("TIA", result["state"]["coin_fail_notice"])
+        self.assertEqual(result["state"]["coin_fail_notice"].get("BTC"), "2026-12-20T12:00:00Z")
 
     def test_cache_flush_every_n_and_a_cut_resumes(self):
         from seg_live.pace import PACE

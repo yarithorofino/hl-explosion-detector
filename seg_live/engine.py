@@ -67,6 +67,7 @@ def empty_state():
         "claims": {},
         "coin_gaps": {},
         "coin_fail_notice": {},
+        "coin_fail_recovered": {},
     }
 
 
@@ -1501,6 +1502,9 @@ def run_once(
 
     def _fail_due(coin):
         last = (state.get("coin_fail_notice") or {}).get(coin)
+        healed = (state.get("coin_fail_recovered") or {}).get(coin)
+        if healed and (not last or str(healed) > str(last)):
+            return True
         if not last:
             return True
         try:
@@ -1525,15 +1529,20 @@ def run_once(
             coins=list(fail_due), delay_s=getattr(_queue_fail, "delay", 0),
         )
         book = state.setdefault("coin_fail_notice", {})
+        healed = state.setdefault("coin_fail_recovered", {})
         for coin in fail_due:
             book[coin] = _iso(now)
+            healed.pop(coin, None)
 
     def _note_recovered(coins):
-        book = state.get("coin_fail_notice") or {}
+        book = state.setdefault("coin_fail_notice", {})
+        healed = state.setdefault("coin_fail_recovered", {})
         for coin in coins:
-            if coin in book:
-                logs.append(f"velas de {coin} recuperadas")
-                book.pop(coin, None)
+            if coin not in book:
+                continue
+            logs.append(f"velas de {coin} recuperadas")
+            book.pop(coin, None)
+            healed[coin] = _iso(now)
 
     def _emit_stale_gaps():
         from seg_live.state_io import _gap_keep, _gap_record
@@ -1562,8 +1571,14 @@ def run_once(
             logs.append(
                 f"hueco viejo hora={hour} monedas={','.join(coins)} motivo=sin_velas"
             )
+            book = state.setdefault("coin_fail_notice", {})
+            healed = state.setdefault("coin_fail_recovered", {})
+            failing = set(failed)
             for coin in coins:
-                state.setdefault("coin_fail_notice", {})[coin] = _iso(now)
+                if coin not in failing and frames.get(coin):
+                    continue
+                book[coin] = _iso(now)
+                healed.pop(coin, None)
 
     def _retry_gaps(key, age, late_hour):
         """Vuelve a mirar solo las monedas abiertas. Las de `done` no se tocan."""
