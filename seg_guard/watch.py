@@ -14,6 +14,7 @@ from seg_guard.decide import empty_memory, incident_key, step
 from seg_guard.hl_public import read_account
 from seg_guard.levels import DEFAULT_WALLET, POLL_SECONDS, STATE_REFRESH_SECONDS
 from seg_live.http import blocked, error_body, json_request
+from seg_live.pace import public_api_error
 from seg_live.payloads import apply_pair, dumps, exit_payload, pair_checklist
 from seg_live.urls import webhook_url
 
@@ -301,7 +302,7 @@ def cycle(now, memory, *, dry_run, codes, wallet_reader, pilot):
         wallet, marks = wallet_reader()
         api_ok = True
     except Exception as exc:
-        print(f"API de Hyperliquid no responde: {exc.__class__.__name__}")
+        print(f"API de Hyperliquid no responde: {public_api_error(exc)}")
         wallet, marks, api_ok = [], {}, False
     actions = step(now, wallet, pilot, memory, marks, api_ok=api_ok)
     handle(actions, memory, dry_run=dry_run, codes=codes, now=now)

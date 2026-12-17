@@ -3,6 +3,7 @@
 El estado de la cuenta no filtra señales, salvo el tope de 6 posiciones, una posición
 por moneda y el kill switch. Una repetición con el mismo estado no vuelve a enviar.
 """
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from seg_live.book import BAR_HOURS, frame, levels_from_entry, manage_open, pending_signal
+from seg_live.book import BAR_HOURS, _walk, frame, levels_from_entry, manage_open, mask_for, pending_signal
 from seg_live.maker import chase_fill
 from seg_live.payloads import apply_pair, dumps, entry_payload, exit_payload
 from seg_live.schedule import bar_key
@@ -26,9 +27,20 @@ from seg_live.spec import (
     SEGMENTS,
     WARN_DD_R,
 )
-from seg_live.state_io import merge_into, migrate_state
+from seg_live.state_io import CLAIM_TTL_SECONDS, merge_into, migrate_state
 
 FRESH = pd.Timedelta(minutes=55)
+# Una vela de señal que cerró hace más de esto ya no se recupera.
+RECOVER = pd.Timedelta(hours=2)
+# Huecos más viejos que esto no se reexploran: evita reavisar toda la historia.
+LOOKBACK_HOURS = 48
+# Una entrada recuperada exige que quede al menos esta fracción del R:R de diseño
+# (tpx/ksl del preset). X1 diseña 1:1; un suelo de 2 lo descartaría siempre.
+RR_KEEP = 0.75
+# Una reserva que no llegó a guardar el envío se puede tomar pasados estos minutos.
+CLAIM_TTL = pd.Timedelta(seconds=CLAIM_TTL_SECONDS)
+# Estos descartes se anotan en el registro y no disparan el webhook.
+LOG_ONLY_REASONS = frozenset({"ocupada", "max_positions", "pausa", "kill"})
 # Tres intentos de 40 s: las dos primeras velas de 1 minuto cubren la ventana.
 FILL_BARS = 2
 
@@ -51,7 +63,15 @@ def empty_state():
         "kill_reset_token": "",
         "dry_archived": [],
         "bars_done": [],
+        "notices": {},
+        "claims": {},
+        "coin_gaps": {},
     }
+
+
+def _wall_now():
+    """Reloj real. El `now` de la pasada es la vela, no la hora del POST."""
+    return datetime.now(timezone.utc)
 
 
 def _iso(ts):
@@ -136,13 +156,269 @@ def _fresh(signal_time, tf, now):
     return pd.Timedelta(minutes=-2) <= age <= FRESH
 
 
-def _prune(state):
+def signal_close_time(sig):
+    return _stamp(sig["signal_time"]) + pd.Timedelta(hours=BAR_HOURS[sig["tf"]])
+
+
+def iter_close_hours(now, lookback=LOOKBACK_HOURS):
+    """Cierres de 1h, del más antiguo al más reciente, dentro de la ventana."""
+    end = _stamp(bar_key(now))
+    start = end - pd.Timedelta(hours=lookback - 1)
+    t = start
+    while t <= end:
+        yield t
+        t += pd.Timedelta(hours=1)
+
+
+def _sig_dict(sid, seg, tf, regla, filt, ex, coin, side, i, T, A, ksl, tpx):
+    return {
+        "strategy": sid,
+        "segment": seg,
+        "tf": tf,
+        "rule": regla,
+        "filter": filt,
+        "exit_rule": ex,
+        "coin": coin,
+        "side": side,
+        "side_name": "long" if side == 1 else "short",
+        "i": int(i),
+        "signal_time": T[i],
+        "atr": float(A[i]),
+        "ksl": ksl,
+        "tpx": tpx,
+        "event_id": f"seg_v1:{sid}:{coin}:{int(pd.Timestamp(T[i]).timestamp() * 1000)}",
+    }
+
+
+def signal_index(frames, start=None):
+    """Indicadores una vez por serie. La clave es el cierre de la vela de señal.
+
+    Una vela sale aquí solo si `pending_signal`, con el histórico cortado en
+    esa vela, también la devolvería. El resultado tiene que coincidir.
+    """
+    from seg_live.spec import EXITS, START
+    import numpy as np
+
+    start = START if start is None else start
+    out = {}
+    for sid, seg, tf, regla, side, filt, ex in PILOT:
+        ksl, tpx, _, _ = EXITS[ex]
+        hours = BAR_HOURS[tf]
+        for coin in SEGMENTS[seg]:
+            d = (frames.get(coin) or {}).get(tf)
+            if d is None or len(d) < 3:
+                continue
+            m, A = mask_for(d, regla, side, filt)
+            O = d.o.to_numpy(dtype=float)
+            H = d.h.to_numpy(dtype=float)
+            L = d.l.to_numpy(dtype=float)
+            C = d.c.to_numpy(dtype=float)
+            T = d.index
+            n = len(d)
+            busy = -1
+            for j in np.flatnonzero(m):
+                if T[j] < start or j <= busy or not (A[j] > 0):
+                    continue
+                close_t = _stamp(T[j]) + pd.Timedelta(hours=hours)
+                out.setdefault(close_t, []).append(
+                    _sig_dict(sid, seg, tf, regla, filt, ex, coin, side, j, T, A, ksl, tpx)
+                )
+                if j + 1 >= n or not (O[j + 1] > 0):
+                    continue
+                x, _, k, _ = _walk(side, j, float(O[j + 1]), float(A[j]), ex, O, H, L, C)
+                busy = n if x is None or k is None else k
+    return out
+
+
+def signals_on_close(frames, close_time, start=None, index=None):
+    """Señales cuya vela cierra exactamente en `close_time` (1h, o 4h si toca)."""
+    close_time = _stamp(close_time)
+    if index is not None:
+        return list(index.get(close_time, []))
+    found = []
+    for sid, seg, tf, regla, side, filt, ex in PILOT:
+        hours = BAR_HOURS[tf]
+        if int(close_time.hour) % int(hours) != 0:
+            continue
+        for coin in SEGMENTS[seg]:
+            d = (frames.get(coin) or {}).get(tf)
+            if d is None or len(d) < 3:
+                continue
+            closed = d[d.index < close_time]
+            if len(closed) < 3:
+                continue
+            last = _stamp(closed.index[-1])
+            if last + pd.Timedelta(hours=hours) != close_time:
+                continue
+            sig = pending_signal(sid, seg, tf, regla, side, filt, ex, coin, closed, start=start)
+            if sig is None:
+                continue
+            if signal_close_time(sig) != close_time:
+                continue
+            found.append(sig)
+    return found
+
+
+def _market_price(coin, frames, marks):
+    if marks and coin in marks and marks[coin] not in (None, ""):
+        try:
+            px = float(marks[coin])
+        except (TypeError, ValueError):
+            px = 0.0
+        if px > 0:
+            return px
+    h1 = (frames.get(coin) or {}).get("1h")
+    if h1 is not None and len(h1):
+        px = float(h1.c.iloc[-1])
+        if px > 0:
+            return px
+    return None
+
+
+def _planned_entry(sig, frames, forming=None):
+    """Apertura de la vela de 1h que empieza cuando cierra la señal.
+
+    Es la misma entrada que el backtest. En 4h no vale el cierre de la vela
+    de señal: la apertura está en la serie de 1h, en `close_t`.
+    """
+    close_t = signal_close_time(sig)
+    if forming is not None:
+        ts, px = forming
+        if _stamp(ts) == close_t and float(px) > 0:
+            return float(px)
+    h1 = (frames.get(sig["coin"]) or {}).get("1h")
+    if h1 is not None and len(h1):
+        later = h1[h1.index >= close_t]
+        if len(later) and float(later.o.iloc[0]) > 0:
+            return float(later.o.iloc[0])
+    frame_df = (frames.get(sig["coin"]) or {}).get(sig["tf"])
+    if frame_df is None or not len(frame_df):
+        return None
+    later = frame_df[frame_df.index >= close_t]
+    if len(later) and float(later.o.iloc[0]) > 0:
+        return float(later.o.iloc[0])
+    sig_t = _stamp(sig["signal_time"])
+    if sig_t in frame_df.index:
+        return float(frame_df.loc[sig_t].c)
+    return float(frame_df.c.iloc[-1])
+
+
+def late_block_reason(side, planned, atr, exit_rule, market):
+    """None si la entrada recuperada sigue siendo válida al precio actual.
+
+    El stop y el TP son los de la vela de señal. No se abre si el precio ya
+    cruzó el stop, ni si cruzó el TP, ni si el R:R que queda (distancia al TP
+    / distancia al stop) es menos de RR_KEEP veces el R:R de diseño (tpx/ksl).
+    Un preset sin TP, como X3, solo mira el stop.
+    """
+    lv = levels_from_entry(side, planned, atr, exit_rule)
+    stop, tp = lv["stop"], lv["tp"]
+    if side == 1 and market <= stop:
+        return "stop_cruzado"
+    if side == -1 and market >= stop:
+        return "stop_cruzado"
+    if tp is None or lv["tpx"] <= 0 or lv["ksl"] <= 0:
+        return None
+    if side == 1 and market >= tp:
+        return "rr"
+    if side == -1 and market <= tp:
+        return "rr"
+    risk = abs(float(market) - float(stop))
+    reward = (float(tp) - float(market)) * side
+    design = lv["tpx"] / lv["ksl"]
+    if risk <= 0 or design <= 0 or (reward / risk) < RR_KEEP * design:
+        return "rr"
+    return None
+
+
+def _touched_stop_or_tp(sig, frames, entry):
+    """True si alguna vela de 1h, desde el cierre de la señal, toca el stop o el TP."""
+    h1 = (frames.get(sig["coin"]) or {}).get("1h")
+    if h1 is None or not len(h1) or entry is None or entry <= 0:
+        return False
+    lv = levels_from_entry(sig["side"], entry, sig["atr"], sig["exit_rule"])
+    start = signal_close_time(sig)
+    side = int(sig["side"])
+    for row in h1.itertuples():
+        if _stamp(row.Index) < start:
+            continue
+        hi, lo = float(row.h), float(row.l)
+        if side == 1:
+            if lo <= lv["stop"]:
+                return True
+            if lv["tp"] is not None and hi >= lv["tp"]:
+                return True
+        else:
+            if hi >= lv["stop"]:
+                return True
+            if lv["tp"] is not None and lo <= lv["tp"]:
+                return True
+    return False
+
+
+def _paper_already_closed(sig, frames, entry):
+    """True si, entrando a tiempo, la caminata ya habría cerrado antes de ahora.
+
+    En 4h el stop y el TP se miran en las velas de 1h de ese intervalo: una mecha
+    que el cierre de 4h no enseña sí puede haberlos tocado.
+    """
+    if sig.get("tf") == "4h":
+        return _touched_stop_or_tp(sig, frames, entry)
+    d = (frames.get(sig["coin"]) or {}).get(sig["tf"])
+    if d is None or entry is None or entry <= 0:
+        return False
+    pos = {
+        "signal_time": _iso(sig["signal_time"]),
+        "entry": float(entry),
+        "atr": sig["atr"],
+        "side": sig["side"],
+        "exit_rule": sig["exit_rule"],
+        "tf": sig["tf"],
+        "segment": sig["segment"],
+        "strategy": sig["strategy"],
+        "coin": sig["coin"],
+        "order_type": "market",
+    }
+    try:
+        result = manage_open(pos, d)
+    except Exception:
+        return False
+    if not result:
+        return False
+    return not result.get("open")
+
+
+def _claim_age(claim, now):
+    try:
+        at = _stamp((claim or {}).get("at"))
+    except (TypeError, ValueError):
+        return None
+    return _stamp(now) - at
+
+
+def _claim_fresh(claim, now):
+    age = _claim_age(claim, now)
+    return age is not None and age < CLAIM_TTL
+
+
+def _prune(state, now=None):
     sent = state["sent"]
     if len(sent) > 4000:
         items = sorted(sent.items(), key=lambda kv: kv[1].get("at", ""))
         state["sent"] = dict(items[-3000:])
     state["closed"] = state.get("closed", [])[-500:]
     state["dry_archived"] = state.get("dry_archived", [])[-200:]
+    notes = state.get("notices") or {}
+    if len(notes) > 4000:
+        items = sorted(notes.items(), key=lambda kv: (kv[1] or {}).get("at", ""))
+        state["notices"] = dict(items[-3000:])
+    now = _stamp(now) if now is not None else _stamp(pd.Timestamp.now(tz="UTC"))
+    kept = {}
+    for key, claim in (state.get("claims") or {}).items():
+        age = _claim_age(claim, now)
+        if age is None or age <= pd.Timedelta(hours=LOOKBACK_HOURS):
+            kept[key] = claim
+    state["claims"] = kept
 
 
 def _book(state, position, result, cfg, logs):
@@ -256,6 +532,20 @@ def archive_dry_positions(state, dry_run, logs):
     state["positions"] = kept
 
 
+def maker_limit(pos):
+    """Precio del límite. Una post-only recuperada sale al precio de envío, no al cierre."""
+    if pos.get("recovered") and pos.get("send_price"):
+        return float(pos["send_price"])
+    return float(pos["signal_close"])
+
+
+def maker_start(pos):
+    """Inicio de la ventana de 1 minuto. Una recuperada cuenta desde el envío real."""
+    if pos.get("recovered") and pos.get("send_time"):
+        return pos["send_time"]
+    return pos.get("entry_time")
+
+
 def classify_fills(state, windows, logs, now):
     """Estima fill o miss con velas de 1 minuto. Un miss con cancel libera el hueco."""
     if not windows:
@@ -271,7 +561,9 @@ def classify_fills(state, windows, logs, now):
             kept.append(pos)
             logs.append(f"fill pendiente sin velas de 1m {pos['strategy']} {pos['coin']}")
             continue
-        filled, price = chase_fill(int(pos["side"]), float(pos["signal_close"]), list(bars)[:FILL_BARS], float(pos["chase"]))
+        filled, price = chase_fill(
+            int(pos["side"]), maker_limit(pos), list(bars)[:FILL_BARS], float(pos["chase"]),
+        )
         note = {
             "event_id": pos["event_id"],
             "strategy": pos["strategy"],
@@ -359,6 +651,226 @@ def slot_key(strategy, coin, signal_time):
     return f"{strategy}|{coin}|{_iso(signal_time)}"
 
 
+def _claim_path(base, slot):
+    name = hashlib.sha256(slot.encode("utf-8")).hexdigest()
+    return Path(base) / "claims" / name
+
+
+def _run_id():
+    return os.environ.get("GITHUB_RUN_ID") or f"local-{os.getpid()}"
+
+
+def _write_state_atomic(base, state):
+    """El push lee este fichero. Si el claim solo está en memoria, el remoto no lo ve."""
+    path = Path(base) / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("state.json.tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def claim_entry(state, slot, eid, now, dry_run=False):
+    """'ok' si la reserva es nuestra, 'taken' si otra pasada la tiene, 'failed' si no se pudo subir.
+
+    Una reserva de más de CLAIM_TTL se puede tomar si no se llegó a postear.
+    Si ya tiene `posted` y no está en `sent`, no se vuelve a reservar: el que llama
+    decide si la registra como incierta o si hace un único relevo.
+    """
+    if eid in (state.get("sent") or {}):
+        return "taken"
+    now = _stamp(now)
+    run_id = _run_id()
+    existing = (state.get("claims") or {}).get(slot)
+    failed_take = bool(
+        existing
+        and existing.get("event_id") == eid
+        and existing.get("failed")
+        and not existing.get("posted")
+    )
+    if existing and existing.get("event_id") == eid and existing.get("posted") and not failed_take:
+        if existing.get("relay"):
+            return "relayed"
+        if dry_run:
+            return "posted_dry"
+        return "posted_open"
+    if (
+        not failed_take
+        and existing
+        and existing.get("event_id") == eid
+        and existing.get("run") not in (None, run_id)
+        and _claim_fresh(existing, now)
+    ):
+        return "taken"
+    resume = bool(
+        not failed_take
+        and existing
+        and existing.get("run") == run_id
+        and existing.get("event_id") == eid
+    )
+    steal = bool(
+        failed_take
+        or (
+            existing
+            and existing.get("event_id") == eid
+            and existing.get("run") not in (None, run_id)
+            and not _claim_fresh(existing, now)
+        )
+    )
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if base and not _take_file(base, slot, run_id, now, resume=resume, steal=steal):
+        return "taken"
+    state.setdefault("claims", {})[slot] = {"run": run_id, "event_id": eid, "at": _iso(now)}
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        if not base:
+            return "failed"
+        _write_state_atomic(base, state)
+        outcome = _push_claim(base, slot, run_id)
+        if outcome != "ok":
+            release_claim(slot, run_id)
+            if outcome == "taken":
+                try:
+                    disk = json.loads((Path(base) / "state.json").read_text(encoding="utf-8"))
+                    remote = (disk.get("claims") or {}).get(slot)
+                    if remote:
+                        state["claims"][slot] = remote
+                except (OSError, json.JSONDecodeError):
+                    state["claims"].pop(slot, None)
+                return "taken"
+            state["claims"].pop(slot, None)
+            return "failed"
+    return "ok"
+
+
+def mark_claim_flag(state, slot, flag):
+    """Sube `posted` o `relay` con el mismo push que la reserva, antes del POST."""
+    claim = (state.get("claims") or {}).get(slot)
+    if not claim:
+        return False
+    claim[flag] = _iso(_wall_now())
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return True
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if not base:
+        claim.pop(flag, None)
+        return False
+    _write_state_atomic(base, state)
+    outcome = _push_claim(base, slot, claim.get("run") or _run_id())
+    if outcome != "ok":
+        claim.pop(flag, None)
+        _write_state_atomic(base, state)
+        return False
+    return True
+
+
+def fail_claim(state, slot):
+    """Un POST que no llegó (y no es incierto) no puede dejar `posted` en el remoto."""
+    claim = (state.get("claims") or {}).get(slot)
+    if not claim:
+        return False
+    claim.pop("posted", None)
+    claim.pop("relay", None)
+    claim["failed"] = _iso(_wall_now())
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return True
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if not base:
+        return False
+    _write_state_atomic(base, state)
+    return _push_claim(base, slot, claim.get("run") or _run_id()) == "ok"
+
+
+def _take_file(base, slot, run_id, now, resume=False, steal=False):
+    """True si el fichero local queda a nuestro nombre.
+
+    Uno fresco no se pisa, ni siquiera si el id de la pasada coincide: dos
+    procesos del mismo runner no deben mandar la misma entrada. `resume`
+    solo sigue si este estado ya tenía la reserva.
+    """
+    path = _claim_path(base, slot)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and steal:
+        try:
+            path.unlink()
+        except OSError:
+            return False
+    if path.exists():
+        try:
+            owner = path.read_text(encoding="utf-8")
+        except OSError:
+            owner = ""
+        age = _stamp(now).timestamp() - path.stat().st_mtime
+        fresh = age < CLAIM_TTL.total_seconds()
+        if fresh:
+            return bool(resume and owner == run_id)
+        try:
+            path.unlink()
+        except OSError:
+            return False
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False
+    try:
+        os.write(fd, run_id.encode("utf-8"))
+    finally:
+        os.close(fd)
+    return True
+
+
+def release_claim(slot, run_id=None):
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if not base:
+        return
+    path = _claim_path(base, slot)
+    try:
+        if run_id is not None and path.read_text(encoding="utf-8") != run_id:
+            return
+        path.unlink()
+    except OSError:
+        return
+
+
+def _repo_root():
+    root = (os.environ.get("SEG_LIVE_ROOT") or "").strip()
+    if root:
+        return Path(root)
+    return Path(__file__).resolve().parent.parent
+
+
+def _push_claim(base, slot, run_id):
+    """Empuja el estado ya escrito en disco. 'ok', 'taken' o 'failed'.
+
+    Dos intentos como máximo: el guardado normal puede reintentar más, pero
+    esta reserva no debe encadenar seis esperas.
+    """
+    import subprocess
+    root = _repo_root()
+    script = root / "scripts" / "seg_live_save_state.sh"
+    env = os.environ.copy()
+    env["SEG_LIVE_PUSH_ATTEMPTS"] = "2"
+    env["SEG_LIVE_PUSH_SLEEP"] = "1"
+    env["SEG_LIVE_BASE"] = str(base)
+    try:
+        proc = subprocess.run(
+            ["bash", str(script)], cwd=str(root), env=env, check=False,
+        )
+    except OSError:
+        return "failed"
+    path = Path(base) / "state.json"
+    try:
+        disk = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "failed"
+    owner = ((disk.get("claims") or {}).get(slot) or {}).get("run")
+    if owner == run_id:
+        return "ok" if proc.returncode == 0 else "failed"
+    if owner:
+        return "taken"
+    if proc.returncode != 0:
+        return "failed"
+    return "failed"
+
+
 def send_uncertain(exc):
     """Timeout o 5xx: el POST pudo ejecutarse. Un 4xx no."""
     msg = str(exc).strip()
@@ -429,6 +941,9 @@ def run_once(
     open_coins=None,
     wallet=None,
     wallet_known=False,
+    marks=None,
+    alerter=None,
+    failed_coins=None,
 ):
     """Procesa salidas y, si caben, entradas. `sender` hace el POST; en ensayo no se llama.
 
@@ -442,6 +957,8 @@ def run_once(
     logs = []
     payloads = []
     fill_notes = []
+    notices = []
+    gap_rows = []
     sz = sz or {}
 
     apply_kill_reset(state, kill_reset, logs)
@@ -589,49 +1106,190 @@ def run_once(
 
     occupied = {p["coin"] for p in state["positions"]}
     _merge_saved_claims(state)
+    state.setdefault("notices", {})
     vela = bar_key(now)
-    ya = vela in (state.get("bars_done") or [])
-    if ya:
-        logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
-    signals = [] if (paused or killed or ya) else collect_signals(frames, now, start=start)
-    for sig in signals:
+    current_close = _stamp(vela)
+    done_at_start = []
+    for item in state.get("bars_done") or []:
+        try:
+            done_at_start.append(_stamp(item))
+        except (TypeError, ValueError):
+            continue
+    anchor = min(done_at_start) if done_at_start else current_close
+    sig_index = signal_index(frames, start=start)
+
+    def _mark_hour(key):
+        hechos = list(state.get("bars_done") or [])
+        if key not in hechos:
+            hechos.append(key)
+        state["bars_done"] = hechos[-240:]
+
+    def notice(kind, reason, sig=None, hour=None, delay_s=0, coins=None):
+        if sig is not None:
+            key = f"{kind}:{reason}:{sig['event_id']}"
+            if key in state["notices"] or sig["event_id"] in state["sent"]:
+                return
+        else:
+            key = f"aviso:{kind}:{hour}"
+            if key in state["notices"]:
+                return
+        state["notices"][key] = {"at": _iso(now), "type": kind, "reason": reason}
+        row = {
+            "source": "seg_guard",
+            "at": _iso(now),
+            "type": kind,
+            "reason": reason,
+            "delay_s": int(delay_s),
+            "dry_run": bool(dry_run),
+        }
+        if sig is not None:
+            row.update({
+                "strategy": sig["strategy"],
+                "coin": sig["coin"],
+                "side": sig["side_name"],
+                "signal_time": _iso(sig["signal_time"]),
+            })
+            logs.append(
+                f"{kind} {sig['strategy']} {sig['coin']} {sig['side_name']} "
+                f"vela={row['signal_time']} motivo={reason} retraso={int(delay_s)}s"
+            )
+        else:
+            row["hour"] = hour
+            if coins:
+                row["coins"] = list(coins)
+            logs.append(f"{kind} hora={hour} motivo={reason}")
+        notices.append(row)
+        quiet = reason in LOG_ONLY_REASONS
+        grouped = kind in ("hour_gap", "signal_missed") and reason not in ("envio", "sin_wallet", "sin_velas")
+        if grouped:
+            gap_rows.append(row)
+            return
+        if quiet or alerter is None:
+            return
+        try:
+            alerter(dict(row))
+        except Exception as exc:
+            logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+
+    def _alert_hold(sig, reason, delay_s):
+        """Avisa del fallo una vez, sin cerrar la señal: se reintenta dentro de las 2 h."""
+        key = f"{reason}:{sig['event_id']}"
+        label = "envío" if reason == "envio" else reason
+        if key in state["notices"]:
+            logs.append(f"reintento {sig['strategy']} {sig['coin']} sin repetir el aviso de {label}")
+            return
+        state["notices"][key] = {"at": _iso(now), "type": "signal_skipped", "reason": reason}
+        row = {
+            "source": "seg_guard",
+            "at": _iso(now),
+            "type": "signal_skipped",
+            "reason": reason,
+            "delay_s": int(delay_s),
+            "dry_run": bool(dry_run),
+            "strategy": sig["strategy"],
+            "coin": sig["coin"],
+            "side": sig["side_name"],
+            "signal_time": _iso(sig["signal_time"]),
+        }
+        notices.append(row)
+        logs.append(
+            f"signal_skipped {sig['strategy']} {sig['coin']} {sig['side_name']} "
+            f"vela={row['signal_time']} motivo={reason} retraso={int(delay_s)}s"
+        )
+        if alerter is not None:
+            try:
+                alerter(dict(row))
+            except Exception as exc:
+                logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+
+    hold_hour = {"retry": False}
+
+    def consider(sig, *, late):
         eid = sig["event_id"]
         label = f"{sig['strategy']} {sig['coin']}"
         slot = slot_key(sig["strategy"], sig["coin"], sig["signal_time"])
+        delay_s = int((_stamp(now) - signal_close_time(sig)).total_seconds())
+        if delay_s > int(RECOVER.total_seconds()):
+            notice("signal_missed", "retraso", sig, delay_s=delay_s)
+            return
         if (
             eid in state["sent"]
             or slot in state["sent"]
             or any(p["event_id"] == eid for p in state["positions"])
         ):
             logs.append(f"salto {label}: señal ya registrada")
-            continue
+            return
+        if paused or killed:
+            notice("signal_skipped", "pausa" if paused else "kill", sig, delay_s=delay_s)
+            return
         if not dry_run and (wallet_known or open_coins is not None):
             if wallet_known and wallet is None and open_coins is None:
+                _alert_hold(sig, "sin_wallet", delay_s)
+                hold_hour["retry"] = True
                 logs.append(f"salto {label}: no se pudo leer la wallet")
-                continue
-            if _wallet_hit(wallet, open_coins, sig["coin"]):
+                return
+            posted_claim = (state.get("claims") or {}).get(slot) or {}
+            already_posted = (
+                posted_claim.get("posted")
+                and posted_claim.get("event_id") == eid
+                and eid not in state["sent"]
+            )
+            if _wallet_hit(wallet, open_coins, sig["coin"]) and not already_posted:
+                notice("signal_skipped", "wallet", sig, delay_s=delay_s)
                 logs.append(f"salto {label}: la wallet ya tiene la moneda")
-                continue
+                return
         if sig["coin"] in occupied:
+            notice("signal_skipped", "ocupada", sig, delay_s=delay_s)
             logs.append(f"salto {label}: ya hay una posición en la moneda")
-            continue
+            return
         if len(state["positions"]) >= cfg["max_positions"]:
+            notice("signal_skipped", "max_positions", sig, delay_s=delay_s)
             logs.append(f"salto {label}: tope de {cfg['max_positions']} posiciones")
-            continue
-        d = frames[sig["coin"]][sig["tf"]]
-        entry, used_close = _reference_entry(sig, d, (forming or {}).get(sig["coin"]))
-        if entry <= 0:
-            logs.append(f"salto {label}: entrada no válida")
-            continue
-        lv = levels_from_entry(sig["side"], entry, sig["atr"], sig["exit_rule"])
+            return
+        d = (frames.get(sig["coin"]) or {}).get(sig["tf"])
+        if d is None or not len(d):
+            notice("signal_skipped", "sin_velas", sig, delay_s=delay_s)
+            logs.append(f"salto {label}: sin velas")
+            return
+        if late:
+            planned = _planned_entry(sig, frames, (forming or {}).get(sig["coin"]))
+            market = _market_price(sig["coin"], frames, marks)
+            if planned is None or planned <= 0 or market is None:
+                notice("signal_skipped", "entrada", sig, delay_s=delay_s)
+                logs.append(f"salto {label}: entrada no válida")
+                return
+            if _paper_already_closed(sig, frames, planned):
+                notice("signal_skipped", "ya_cerrada", sig, delay_s=delay_s)
+                logs.append(f"salto {label}: la salida ya habría ocurrido")
+                return
+            why_late = late_block_reason(sig["side"], planned, sig["atr"], sig["exit_rule"], market)
+            if why_late:
+                notice("signal_skipped", why_late, sig, delay_s=delay_s)
+                logs.append(f"salto {label}: {why_late}")
+                return
+            lv = levels_from_entry(sig["side"], planned, sig["atr"], sig["exit_rule"])
+            send_px = market
+            book_entry = planned
+        else:
+            entry, used_close = _reference_entry(sig, d, (forming or {}).get(sig["coin"]))
+            if entry <= 0:
+                notice("signal_skipped", "entrada", sig, delay_s=delay_s)
+                logs.append(f"salto {label}: entrada no válida")
+                return
+            lv = levels_from_entry(sig["side"], entry, sig["atr"], sig["exit_rule"])
+            send_px = entry
+            book_entry = entry
+            if used_close:
+                logs.append(f"entrada por cierre de señal {label}: la API aún no traía la apertura")
         meta = sz.get(sig["coin"]) or {}
-        stop_frac = abs(lv["entry"] - lv["stop"]) / lv["entry"] if lv["entry"] else 0
+        stop_frac = abs(send_px - lv["stop"]) / send_px if send_px else 0
         lev = isolated_leverage(stop_frac, meta.get("maxLeverage"), cfg["max_leverage"])
         if lev is None:
+            notice("signal_skipped", "apalancamiento", sig, delay_s=delay_s)
             logs.append(f"salto {label}: la liquidación quedaría antes del stop")
-            continue
+            return
         sized, why = size_position(
-            lv["entry"],
+            send_px,
             lv["stop"],
             risk_usd=cfg["risk_usd"],
             capital_usd=cfg["capital_usd"],
@@ -641,25 +1299,26 @@ def run_once(
             coin_max_leverage=lev,
         )
         if sized is None:
+            reason = "nocional" if why and "nocional" in why else "tamano"
+            notice("signal_skipped", reason, sig, delay_s=delay_s)
             logs.append(f"salto {label}: no se puede dimensionar ({why})")
-            continue
+            return
         if sized["capped"]:
             logs.append(
                 f"tamaño recortado {label}: apalancamiento tope {sized['leverage_cap']:.0f}x, "
                 f"riesgo {sized['risk_usd']:.2f} USDC"
             )
-        if used_close:
-            logs.append(f"entrada por cierre de señal {label}: la API aún no traía la apertura")
         execution = _execution(cfg, sig["strategy"])
         code = _code(codes, sig["coin"], _kind(sig["side"], "enter"))
         if not dry_run and not code:
+            notice("signal_skipped", "sin_codigo", sig, delay_s=delay_s)
             logs.append(f"salto {label}: falta el código de acción en WT_ACTION_CODES")
-            continue
-        body, notes = entry_payload(
+            return
+        body, notes_wh = entry_payload(
             code or "DRY",
             side=sig["side"],
             size=sized["size"],
-            entry=lv["entry"],
+            entry=send_px,
             stop=lv["stop"],
             tp=lv["tp"],
             atr=sig["atr"],
@@ -669,12 +1328,73 @@ def run_once(
             leverage=lev,
         )
         apply_pair(body, sig["coin"], cfg)
-        for note in notes:
+        for note in notes_wh:
             logs.append(f"aviso webhook {label}: {note}")
-        sent_how = deliver("entry", eid, body, sig["coin"], slot=slot)
-        if not sent_how:
-            continue
-        close_t = _stamp(sig["signal_time"]) + pd.Timedelta(hours=BAR_HOURS[sig["tf"]])
+        reserved = claim_entry(state, slot, eid, now, dry_run=dry_run)
+        existing = (state.get("claims") or {}).get(slot) or {}
+        book_uncertain = False
+        book_wallet = False
+        if reserved == "taken":
+            fresh = _claim_fresh(existing, now) if existing else True
+            hold_hour["retry"] = True
+            logs.append(f"salto {label}: señal ya reservada")
+            if not fresh and eid not in state["sent"] and not existing.get("posted"):
+                notice("signal_skipped", "reservada", sig, delay_s=delay_s)
+            return
+        if reserved in ("posted_dry", "relayed"):
+            book_uncertain = True
+        elif reserved == "posted_open":
+            if execution.get("order_type") == "best_bid_ask_limit":
+                book_uncertain = True
+                logs.append(f"salto {label}: post-only ya posteada, queda incierta")
+            elif wallet is None and open_coins is None:
+                hold_hour["retry"] = True
+                logs.append(f"salto {label}: ya se posteó y no se lee la wallet; no se reenvía")
+                return
+            elif _wallet_hit(wallet, open_coins, sig["coin"]):
+                book_wallet = True
+                logs.append(f"salto {label}: ya se posteó y la wallet tiene la moneda")
+            elif not mark_claim_flag(state, slot, "relay"):
+                _alert_hold(sig, "envio", delay_s)
+                hold_hour["retry"] = True
+                logs.append(f"salto {label}: no se pudo marcar el relevo")
+                return
+        elif reserved != "ok":
+            _alert_hold(sig, "envio", delay_s)
+            hold_hour["retry"] = True
+            logs.append(f"salto {label}: no se pudo reservar")
+            return
+        elif not mark_claim_flag(state, slot, "posted"):
+            _alert_hold(sig, "envio", delay_s)
+            hold_hour["retry"] = True
+            logs.append(f"salto {label}: no se pudo marcar el envío")
+            return
+        sent_at = _wall_now()
+        if book_uncertain or book_wallet:
+            sent_how = "incierto" if book_uncertain else "wallet"
+            posted_at = existing.get("posted")
+            if posted_at:
+                sent_at = posted_at
+            if book_uncertain:
+                notice("signal_skipped", "incierto", sig, delay_s=delay_s)
+                logs.append(f"salto {label}: envío ya posteado, queda incierto")
+            _mark(state, eid, "entry_incierto" if book_uncertain else "entry", bool(dry_run), now)
+            if slot != eid:
+                _mark(state, slot, "entry_incierto" if book_uncertain else "entry", bool(dry_run), now)
+        else:
+            sent_how = deliver("entry", eid, body, sig["coin"], slot=slot)
+            if not sent_how:
+                fail_claim(state, slot)
+                release_claim(slot, (state.get("claims") or {}).get(slot, {}).get("run"))
+                _alert_hold(sig, "envio", delay_s)
+                hold_hour["retry"] = True
+                return
+        close_t = signal_close_time(sig)
+        sig_t = _stamp(sig["signal_time"])
+        if sig_t in d.index:
+            signal_px = float(d.loc[sig_t].c)
+        else:
+            signal_px = float(d.c.iloc[-1])
         pos = {
             "event_id": eid,
             "strategy": sig["strategy"],
@@ -686,7 +1406,7 @@ def run_once(
             "side_name": sig["side_name"],
             "signal_time": _iso(sig["signal_time"]),
             "entry_time": _iso(close_t),
-            "entry": lv["entry"],
+            "entry": book_entry,
             "stop": lv["stop"],
             "tp": lv["tp"],
             "atr": sig["atr"],
@@ -697,29 +1417,233 @@ def run_once(
             "order_type": execution["order_type"],
             "after_max_attempts": execution["after_max_attempts"],
             "chase": execution["max_chase_distance"],
-            "signal_close": float(d.c.iloc[-1]),
+            "signal_close": signal_px,
+            "send_price": send_px,
+            "send_time": _iso(sent_at),
+            "recovered": bool(late),
             "dry_run": bool(dry_run),
             "fill_status": (
-                ("mercado" if execution["order_type"] == "market" else "pendiente")
-                if dry_run else
-                ("incierto" if sent_how == "uncertain" else "por_confirmar")
+                "incierto" if book_uncertain or sent_how == "incierto" else
+                "confirmada" if book_wallet else
+                (
+                    ("mercado" if execution["order_type"] == "market" else "pendiente")
+                    if dry_run else
+                    ("incierto" if sent_how == "uncertain" else "por_confirmar")
+                )
             ),
         }
         state["positions"].append(pos)
         occupied.add(sig["coin"])
         modo = "mercado" if execution["order_type"] == "market" else "post-only"
         tp_txt = "—" if lv["tp"] is None else f"{lv['tp']:.8g}"
+        origen = "recuperada" if late else "a tiempo"
         logs.append(
-            f"entrada {label} {sig['side_name']} {modo} tamaño={sized['size']} "
-            f"entrada={lv['entry']:.8g} stop={lv['stop']:.8g} tp={tp_txt} "
+            f"entrada {label} {sig['side_name']} {modo} {origen} tamaño={sized['size']} "
+            f"envio={send_px:.8g} entrada={book_entry:.8g} stop={lv['stop']:.8g} tp={tp_txt} "
             f"riesgo={sized['risk_usd']:.2f}"
         )
 
-    if not ya:
-        hechos = list(state.get("bars_done") or [])
-        if vela not in hechos:
-            hechos.append(vela)
-        state["bars_done"] = hechos[-240:]
+    failed = [c for c in (failed_coins or []) if c]
+    state.setdefault("coin_gaps", {})
+    pass_gen = _iso(now)
+
+    def _open_of(key):
+        raw = (state.get("coin_gaps") or {}).get(key)
+        if isinstance(raw, list):
+            return list(raw)
+        if isinstance(raw, dict):
+            done = set(raw.get("done") or [])
+            return [c for c in (raw.get("open") or []) if c not in done]
+        return []
+
+    def _rec(key):
+        raw = (state.get("coin_gaps") or {}).get(key)
+        if isinstance(raw, list):
+            rec = {"open": list(raw), "done": [], "gen": ""}
+        elif isinstance(raw, dict):
+            rec = {
+                "open": list(raw.get("open") or []),
+                "done": list(raw.get("done") or []),
+                "gen": str(raw.get("gen") or ""),
+            }
+        else:
+            rec = {"open": [], "done": [], "gen": ""}
+        rec["gen"] = pass_gen
+        rec["open"] = [c for c in rec["open"] if c not in rec["done"]]
+        if rec["open"]:
+            rec["pending_alert"] = True
+        state["coin_gaps"][key] = rec
+        return rec
+
+    def _mark_done(key, coins):
+        if not coins:
+            return
+        rec = _rec(key)
+        for coin in coins:
+            if coin not in rec["done"]:
+                rec["done"].append(coin)
+            if coin in rec["open"]:
+                rec["open"].remove(coin)
+
+    def _note_failed(key):
+        if not failed:
+            return
+        rec = _rec(key)
+        for coin in failed:
+            if coin not in rec["done"] and coin not in rec["open"]:
+                rec["open"].append(coin)
+
+    def _retry_gaps(key, age, late_hour):
+        """Vuelve a mirar solo las monedas abiertas. Las de `done` no se tocan."""
+        rec = _rec(key)
+        opened = [c for c in rec["open"] if c not in rec["done"]]
+        still = [c for c in opened if c in failed or not (frames.get(c))]
+        ready = [c for c in opened if c not in still]
+        if age > RECOVER:
+            if ready:
+                batch = signals_on_close(frames, _stamp(key), start=start, index=sig_index)
+                for sig in batch:
+                    if sig["coin"] not in ready or sig["event_id"] in state["sent"]:
+                        continue
+                    notice(
+                        "signal_missed", "retraso", sig,
+                        delay_s=int((_stamp(now) - signal_close_time(sig)).total_seconds()),
+                    )
+                _mark_done(key, ready)
+                rec = state["coin_gaps"][key]
+            if still:
+                notice(
+                    "signal_missed", "sin_velas", hour=key,
+                    delay_s=int(age.total_seconds()), coins=still,
+                )
+                logs.append(
+                    f"signal_missed hora={key} motivo=sin_velas monedas={','.join(still)}"
+                )
+                for coin in still:
+                    if coin not in rec["done"]:
+                        rec["done"].append(coin)
+            rec["open"] = []
+            rec["pending_alert"] = False
+            return
+        if ready:
+            if late_hour:
+                batch = signals_on_close(frames, _stamp(key), start=start, index=sig_index)
+            else:
+                batch = collect_signals(frames, now, start=start)
+            hold_hour["retry"] = False
+            for sig in batch:
+                if sig["coin"] not in ready:
+                    continue
+                consider(sig, late=late_hour)
+                if hold_hour["retry"] and sig["coin"] not in still:
+                    still.append(sig["coin"])
+                    ready = [c for c in ready if c != sig["coin"]]
+            _mark_done(key, ready)
+        rec = state["coin_gaps"][key]
+        rec["open"] = [c for c in still if c not in rec["done"]]
+
+    for close_t in iter_close_hours(now):
+        key = _iso(close_t)
+        age = _stamp(now) - close_t
+        if close_t < anchor:
+            _mark_hour(key)
+            continue
+        gaps = _open_of(key)
+        if key in (state.get("bars_done") or []) and not gaps:
+            if key == vela:
+                logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
+            continue
+        _merge_saved_claims(state)
+        gaps = _open_of(key)
+        if key in (state.get("bars_done") or []) and not gaps:
+            if key == vela:
+                logs.append(f"vela {vela} ya procesada; no se reenvían entradas")
+            continue
+        if key in (state.get("bars_done") or []) and gaps:
+            late_hour = key != vela or age > FRESH
+            _retry_gaps(key, age, late_hour)
+            continue
+        if age > RECOVER:
+            sigs = signals_on_close(frames, close_t, start=start, index=sig_index)
+
+            def _unsent(sig, reason):
+                return (
+                    f"{reason}:{sig['event_id']}" in state["notices"]
+                    and sig["event_id"] not in state["sent"]
+                )
+
+            failed_envio = [sig for sig in sigs if _unsent(sig, "envio")]
+            failed_wallet = [sig for sig in sigs if _unsent(sig, "sin_wallet")]
+            stuck = failed_envio or failed_wallet
+            if stuck:
+                notice(
+                    "signal_missed", "envio" if failed_envio else "sin_wallet", stuck[0],
+                    delay_s=int((_stamp(now) - signal_close_time(stuck[0])).total_seconds()),
+                )
+            else:
+                pending = [
+                    sig for sig in sigs
+                    if sig["event_id"] not in state["sent"]
+                ]
+                if pending or not sigs:
+                    notice("hour_gap", "hueco", hour=key, delay_s=int(age.total_seconds()))
+                for sig in pending:
+                    notice(
+                        "signal_missed", "retraso", sig,
+                        delay_s=int((_stamp(now) - signal_close_time(sig)).total_seconds()),
+                    )
+            _mark_hour(key)
+            continue
+        hold_hour["retry"] = False
+        late_hour = key != vela or age > FRESH
+        if late_hour:
+            batch = signals_on_close(frames, close_t, start=start, index=sig_index)
+        else:
+            batch = collect_signals(frames, now, start=start)
+        done_now = set(_rec(key)["done"]) if key in (state.get("coin_gaps") or {}) else set()
+        held = set()
+        evaluated = []
+        for sig in batch:
+            if sig["coin"] in done_now or sig["coin"] in held:
+                continue
+            consider(sig, late=late_hour)
+            if hold_hour["retry"]:
+                held.add(sig["coin"])
+            else:
+                evaluated.append(sig["coin"])
+        for coin in frames:
+            if coin in failed or coin in held or coin in done_now:
+                continue
+            evaluated.append(coin)
+        _mark_done(key, evaluated)
+        _note_failed(key)
+        if not hold_hour["retry"]:
+            _mark_hour(key)
+
+    if gap_rows and alerter is not None:
+        try:
+            alerter({
+                "source": "seg_guard",
+                "type": "hour_gap",
+                "reason": "hueco",
+                "dry_run": bool(dry_run),
+                "at": _iso(now),
+                "count": len(gap_rows),
+                "hours": [row.get("hour") for row in gap_rows if row.get("hour")],
+                "signals": [
+                    {
+                        "strategy": row.get("strategy"),
+                        "coin": row.get("coin"),
+                        "side": row.get("side"),
+                        "signal_time": row.get("signal_time"),
+                        "reason": row.get("reason"),
+                    }
+                    for row in gap_rows if row.get("strategy")
+                ],
+            })
+        except Exception as exc:
+            logs.append(f"aviso no enviado: {exc.__class__.__name__}")
+
     if state.get("kill_latched"):
         logs.append("estado: KILL SWITCH ACTIVO")
     dd = drawdown_r(state, cfg)
@@ -730,8 +1654,8 @@ def run_once(
         f"R_ensayo={float(state.get('dry_realized_r') or 0):.3f} "
         f"dry_run={'sí' if dry_run else 'no'} pausa={'sí' if paused else 'no'}"
     )
-    _prune(state)
-    return {"logs": logs, "payloads": payloads, "fills": fill_notes, "state": state}
+    _prune(state, now)
+    return {"logs": logs, "payloads": payloads, "fills": fill_notes, "notices": notices, "state": state}
 
 
 def parse_now(value=None):

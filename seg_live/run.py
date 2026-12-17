@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -16,11 +17,30 @@ import pandas as pd
 from seg_live import hl
 from seg_live.book import frame
 from seg_guard.hl_public import read_account
-from seg_live.engine import empty_state, parse_now, run_once
+from seg_live.engine import empty_state, maker_start, parse_now, run_once
+from seg_live.pace import public_api_error, retry_delay
 from seg_live.http import blocked, error_body, json_request
 from seg_live.payloads import pair_checklist
 from seg_live.spec import all_coins
 from seg_live.urls import webhook_url
+from seg_live.market_cache import (
+    CANDLE_WIDTH,
+    FUND_OVERLAP_HOURS,
+    FUND_WIDTH,
+    MAX_CANDLE_HOLE_MS,
+    MAX_FUND_HOLE_MS,
+    OVERLAP_HOURS,
+    coin_rows,
+    drop_open_rows,
+    empty_cache,
+    has_close_at_floor,
+    plan_start,
+    put_coin,
+    read_cache,
+    series_ok,
+    write_cache,
+    merge_rows,
+)
 from seg_live.spec import PILOT, SEGMENTS, START, WARMUP_HOURS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,7 +118,7 @@ def assert_clean(text, label):
             raise RuntimeError(f"{label} contiene un secreto; no se guarda")
 
 
-def save_outputs(state, fills, logs):
+def save_outputs(state, fills, logs, notices=None):
     BASE.mkdir(parents=True, exist_ok=True)
     state_path = BASE / "state.json"
     text = json.dumps(state, ensure_ascii=False, indent=1) + "\n"
@@ -118,6 +138,7 @@ def save_outputs(state, fills, logs):
     extra = "".join(
         json.dumps({"at": now, "msg": line}, ensure_ascii=False) + "\n" for line in logs
     )
+    extra += "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in (notices or []))
     merged = (prev + extra).splitlines()
     body = "\n".join(merged[-2000:]) + "\n"
     assert_clean(body, "el registro")
@@ -150,9 +171,15 @@ def post_webhook(body, coin=None):
 
 
 def needed_tfs():
+    """Cada segmento lleva su marco y, siempre, la serie de 1h.
+
+    Las midcaps solo operan en 4h, pero la entrada y el stop se miran en la
+    apertura y las mechas de 1h. La descarga ya es de 1h.
+    """
     out = {}
     for _sid, seg, tf, *_rest in PILOT:
         out.setdefault(seg, set()).add(tf)
+        out[seg].add("1h")
     return out
 
 
@@ -182,43 +209,122 @@ def _error_publico(exc):
     return exc.__class__.__name__
 
 
-def build_market(now):
+def _cache_path():
+    base = (os.environ.get("SEG_LIVE_BASE") or "").strip()
+    if base:
+        return Path(base) / "market.json"
+    return BASE / "market.json"
+
+
+def _rows_to_df(rows):
+    df = pd.DataFrame(rows, columns=["t", "o", "h", "l", "c", "v"])
+    df["ts"] = pd.to_datetime(df.t, unit="ms", utc=True)
+    return df.sort_values("t").set_index("ts")[["o", "h", "l", "c", "v"]]
+
+
+def _df_to_rows(df):
+    if df is None or not len(df):
+        return []
+    out = []
+    for ts, row in df.iterrows():
+        out.append([
+            int(pd.Timestamp(ts).timestamp() * 1000),
+            float(row.o), float(row.h), float(row.l), float(row.c), float(row.v),
+        ])
+    return out
+
+
+def build_market(now, cache=None, persist=None):
     now_ts = pd.Timestamp(now)
     if now_ts.tzinfo is None:
         now_ts = now_ts.tz_localize("UTC")
     start_ms = int((START - pd.Timedelta(hours=WARMUP_HOURS)).timestamp() * 1000)
     end_ms = int(now_ts.timestamp() * 1000)
-    fund_from = int((START - pd.Timedelta(days=45)).timestamp() * 1000)
+    fund_full = int((START - pd.Timedelta(days=45)).timestamp() * 1000)
+    now_ms = end_ms
     need = needed_tfs()
     need_fund = "MID_FUND_SHORT" in {row[0] for row in PILOT}
+    store = cache if cache is not None else read_cache(_cache_path())
+    if store is None:
+        store = empty_cache()
+    if persist is None:
+        persist = bool((os.environ.get("SEG_LIVE_BASE") or "").strip())
+
+    def _flush():
+        """Escritura atómica. Una pasada cortada conserva las monedas ya hechas."""
+        if not persist:
+            return
+        try:
+            write_cache(_cache_path(), store)
+        except OSError:
+            errors.append("no se pudo guardar la caché de velas")
+
     frames = {}
     forming = {}
     errors = []
+    failed = []
     for seg, tfs in need.items():
         for coin in SEGMENTS[seg]:
             try:
-                raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000)
-                closed, open_px = hl.split_closed(raw, now_ts, "1h")
+                cached = coin_rows(store, coin, "1h")
+                fetch_ms, incremental = plan_start(
+                    cached, start_ms,
+                    width=CANDLE_WIDTH, max_hole_ms=MAX_CANDLE_HOLE_MS,
+                    overlap_ms=OVERLAP_HOURS * 3_600_000,
+                )
+                raw = hl.candles(coin, "1h", fetch_ms, end_ms + 3_600_000, now_ms=now_ms)
+                fresh = _df_to_rows(raw)
+                rows = merge_rows(cached, fresh, CANDLE_WIDTH) if incremental else fresh
+                closed_rows = drop_open_rows(rows, now_ms)
+                if not series_ok(closed_rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS):
+                    raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000, now_ms=now_ms)
+                    rows = _df_to_rows(raw)
+                    closed_rows = drop_open_rows(rows, now_ms)
+                if (
+                    not closed_rows
+                    or not has_close_at_floor(closed_rows, now_ms)
+                    or not series_ok(closed_rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS)
+                ):
+                    errors.append(f"{coin}: sin la vela que acaba de cerrar")
+                    failed.append(coin)
+                    continue
+                # split_closed ve la vela en formación: de ahí sale la apertura.
+                closed, open_px = hl.split_closed(_rows_to_df(rows), now_ts, "1h")
                 if closed is None or len(closed) < 1500:
                     errors.append(f"{coin}: sin velas suficientes")
+                    failed.append(coin)
                     continue
                 closed = closed.copy()
                 closed["qv"] = closed.v * closed.c
+                put_coin(store, coin, candles=closed_rows)
                 fund = None
                 if need_fund and seg == "midcaps":
                     try:
-                        fund = hl.funding_8h(coin, fund_from, end_ms)
+                        cached_fund = coin_rows(store, coin, "fund")
+                        fund_ms, fund_inc = plan_start(
+                            cached_fund, fund_full,
+                            width=FUND_WIDTH, max_hole_ms=MAX_FUND_HOLE_MS,
+                            overlap_ms=FUND_OVERLAP_HOURS * 3_600_000,
+                        )
+                        got = hl.funding_rows(coin, fund_ms, end_ms)
+                        fund_rows = merge_rows(cached_fund, got, FUND_WIDTH) if fund_inc else got
+                        put_coin(store, coin, fund=fund_rows)
+                        fund = hl.funding_frame(fund_rows)
                     except Exception:
                         errors.append(f"{coin}: sin funding")
-                        fund = None
+                        failed.append(coin)
+                        continue
                 frames[coin] = {}
                 for tf in tfs:
                     frames[coin][tf] = frame(closed, tf, fund if tf == "4h" or seg == "midcaps" else None)
                 if open_px is not None:
                     forming[coin] = open_px
+                _flush()
             except Exception as exc:
                 errors.append(f"{coin}: {_error_publico(exc)}")
-    return frames, forming, errors
+                failed.append(coin)
+    _flush()
+    return frames, forming, errors, failed
 
 
 def minute_windows(state, now):
@@ -231,7 +337,7 @@ def minute_windows(state, now):
         if pos.get("fill_status") != "pendiente":
             continue
         try:
-            start = pd.Timestamp(pos["entry_time"])
+            start = pd.Timestamp(maker_start(pos))
             if start.tzinfo is None:
                 start = start.tz_localize("UTC")
             start_ms = int(start.timestamp() * 1000)
@@ -275,16 +381,66 @@ def load_guard_closes():
     return closes if isinstance(closes, list) else []
 
 
-def load_wallet():
-    """Posiciones reales. None si la API no responde: no se inventa un plano."""
+def load_wallet(sleep=None):
+    """Posiciones reales y el mark. None si la API no responde: no se inventa un plano.
+
+    Va antes de las velas. Si Hyperliquid responde 429, reintenta a los 2, 5 y
+    10 s, y nunca antes de lo que pida Retry-After.
+    """
     from seg_guard.levels import DEFAULT_WALLET
+    sleeper = sleep or time.sleep
     wallet = (os.environ.get("SEG_WALLET") or DEFAULT_WALLET).strip()
-    try:
-        positions, _marks = read_account(wallet)
-    except Exception:
-        print("no se pudo leer la wallet; no se abren entradas vivas")
-        return None
-    return positions
+    last = None
+    for attempt in range(4):
+        try:
+            return read_account(wallet)
+        except Exception as exc:
+            last = exc
+            if attempt >= 3:
+                break
+            wait = retry_delay(attempt, getattr(exc, "retry_after", None))
+            sleeper(wait)
+    print(f"no se pudo leer la wallet: {public_api_error(last)}; no se abren entradas vivas")
+    return None, {}
+
+
+def prepare_pass(now, state):
+    """La wallet se lee antes de bajar velas, para que el peso no la tumbe."""
+    wallet, marks = load_wallet()
+    frames, forming, errors, failed = build_market(now)
+    pending = any(p.get("fill_status") == "pendiente" for p in (state or {}).get("positions") or [])
+    windows = minute_windows(state, now) if pending else {}
+    return {
+        "wallet": wallet,
+        "marks": marks,
+        "frames": frames,
+        "forming": forming,
+        "errors": errors,
+        "failed": failed,
+        "windows": windows,
+    }
+
+
+def alert_guard(event):
+    """Mismo webhook y la misma envoltura que el vigilante. No imprime la URL ni códigos."""
+    from seg_guard.watch import post_alert
+    body = {
+        "source": "seg_guard",
+        "type": event.get("type"),
+        "strategy": event.get("strategy"),
+        "coin": event.get("coin"),
+        "side": event.get("side"),
+        "signal_time": event.get("signal_time"),
+        "hour": event.get("hour"),
+        "reason": event.get("reason"),
+        "delay_s": event.get("delay_s"),
+        "dry_run": bool(event.get("dry_run")),
+        "at": event.get("at"),
+    }
+    status = post_alert(body)
+    label = event.get("strategy") or event.get("hour") or ""
+    coin = event.get("coin") or ""
+    print(f"alerta {event.get('type')} {label} {coin} {status}")
 
 
 def load_sz():
@@ -301,7 +457,7 @@ def load_sz():
 def _persist(state, result, cfg, dry, paused):
     fills = (result or {}).get("fills") or []
     logs = (result or {}).get("logs") or []
-    save_outputs(state, fills, logs)
+    save_outputs(state, fills, logs, (result or {}).get("notices"))
     if not result:
         return
     risk = float(cfg.get("capital_usd") or 0) * float(cfg.get("risk_pct") or 0)
@@ -355,15 +511,19 @@ def main():
     codes = load_codes()
     for line in pair_checklist(codes, all_coins(), cfg.get("pair_codes")):
         print(line)
-    frames, forming, errors = build_market(now)
-    for err in errors:
-        print(err)
     state = load_state()
     from seg_live.state_io import migrate_state
     migrate_state(state)
-    pending = any(p.get("fill_status") == "pendiente" for p in state.get("positions") or [])
-    windows = minute_windows(state, now) if pending else {}
-    wallet = load_wallet()
+    prepared = prepare_pass(now, state)
+    frames = prepared["frames"]
+    forming = prepared["forming"]
+    errors = prepared["errors"]
+    windows = prepared["windows"]
+    wallet = prepared["wallet"]
+    marks = prepared["marks"]
+    failed = prepared["failed"]
+    for err in errors:
+        print(err)
 
     def work():
         result = run_once(
@@ -382,6 +542,9 @@ def main():
             guard_closes=load_guard_closes(),
             wallet=wallet,
             wallet_known=True,
+            marks=marks,
+            alerter=alert_guard,
+            failed_coins=failed,
         )
         for line in result["logs"]:
             print(line)

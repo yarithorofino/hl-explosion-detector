@@ -5,7 +5,11 @@ Al guardar se une con el estado que ya está en el padre del commit.
 """
 import json
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+# La misma cadencia que CLAIM_TTL del motor: 15 minutos.
+CLAIM_TTL_SECONDS = 15 * 60
 
 
 def normalize_sent(sent):
@@ -64,7 +68,170 @@ def migrate_state(state):
     state.setdefault("dry_realized_r", 0.0)
     state["kill_latched"] = bool(state.get("kill_latched"))
     state.setdefault("kill_reset_token", "")
+    if not isinstance(state.get("notices"), dict):
+        state["notices"] = {}
+    if not isinstance(state.get("claims"), dict):
+        state["claims"] = {}
+    if not isinstance(state.get("coin_gaps"), dict):
+        state["coin_gaps"] = {}
     return state
+
+
+def _parse_at(value):
+    if not value:
+        return None
+    text = str(value).replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def pick_claim(remote, local, sent, now=None):
+    """El remoto gana, salvo si caducó sin haberse posteado: entonces manda el más nuevo.
+
+    Un claim con `posted` y sin `sent` no se sustituye. Si se sustituyera, la
+    pasada siguiente volvería a enviar lo que la anterior ya posteó y no guardó.
+    """
+    if remote is None:
+        return local
+    if local is None:
+        return remote
+    sent = sent or {}
+    eid = remote.get("event_id") or local.get("event_id")
+    if eid and eid in sent:
+        return remote
+    # La marca se sube en un segundo push. El remoto aún no la tiene y está fresco:
+    # si aquí ganara el remoto, el POST se olvidaría.
+    if local.get("relay") and not remote.get("relay"):
+        return local
+    if local.get("posted") and not remote.get("posted"):
+        return local
+    # Un 400 sube el claim sin posted. Si el remoto sigue con posted, gana el local
+    # cuando failed es de ese mismo evento y no es anterior al posted o al relay.
+    if _local_failed_supersedes(local, remote):
+        return local
+    if remote.get("failed") and not remote.get("posted") and local and not local.get("failed"):
+        return local
+    if remote.get("posted"):
+        return remote
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    remote_at = _parse_at(remote.get("at"))
+    local_at = _parse_at(local.get("at"))
+    expired = remote_at is not None and (now - remote_at) >= timedelta(seconds=CLAIM_TTL_SECONDS)
+    if expired and not remote.get("posted") and not (eid and eid in sent):
+        if local_at is not None and (remote_at is None or local_at >= remote_at):
+            return local
+    return remote
+
+
+def _local_failed_supersedes(local, remote):
+    if not local or not remote:
+        return False
+    if not local.get("failed") or local.get("posted"):
+        return False
+    eid = local.get("event_id")
+    if not eid or eid != (remote.get("event_id") or eid):
+        return False
+    failed_at = _parse_at(local.get("failed"))
+    if failed_at is None:
+        return False
+    for mark in (remote.get("posted"), remote.get("relay")):
+        if not mark:
+            continue
+        at = _parse_at(mark)
+        if at is not None and failed_at < at:
+            return False
+    return True
+
+
+def merge_claim_maps(remote_map, local_map, sent, now=None):
+    out = {}
+    for key in set(remote_map or {}) | set(local_map or {}):
+        chosen = pick_claim((remote_map or {}).get(key), (local_map or {}).get(key), sent, now)
+        if chosen is not None:
+            out[key] = chosen
+    return out
+
+
+# No se poda dentro de la ventana que el motor todavía recorre (48 h).
+# Un hueco abierto, o uno que aún no avisó, se conserva aunque sea más viejo.
+GAP_KEEP = timedelta(hours=48)
+
+
+def _gap_record(value):
+    """Lista antigua o el registro {open, done, gen}."""
+    if isinstance(value, list):
+        opened = [c for c in value if c]
+        return {"open": opened, "done": [], "gen": "", "pending_alert": bool(opened)}
+    if isinstance(value, dict):
+        return {
+            "open": [c for c in (value.get("open") or []) if c],
+            "done": [c for c in (value.get("done") or []) if c],
+            "gen": str(value.get("gen") or ""),
+            "pending_alert": bool(value.get("pending_alert")),
+        }
+    return {"open": [], "done": [], "gen": "", "pending_alert": False}
+
+
+def _gap_keep(hour, now, record=None):
+    rec = record or {}
+    if rec.get("open"):
+        return True
+    if rec.get("pending_alert"):
+        return True
+    text = str(hour).replace("Z", "+00:00")
+    try:
+        at = datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return now - at.astimezone(timezone.utc) <= GAP_KEEP
+
+
+def _merge_coin_gaps(remote, local, now=None):
+    """La pasada que tocó la hora manda. Una moneda en `done` no vuelve a `open`."""
+    remote = remote if isinstance(remote, dict) else {}
+    local = local if isinstance(local, dict) else {}
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    out = {}
+    for hour in set(remote) | set(local):
+        loc = _gap_record(local[hour]) if hour in local else None
+        rem = _gap_record(remote[hour]) if hour in remote else None
+        if loc and rem and loc["gen"] and loc["gen"] >= rem["gen"]:
+            chosen = loc
+        elif loc and rem and rem["gen"] and rem["gen"] > loc["gen"]:
+            chosen = rem
+        elif loc and rem:
+            done = []
+            for coin in list(rem["done"]) + list(loc["done"]):
+                if coin not in done:
+                    done.append(coin)
+            opened = []
+            for coin in list(rem["open"]) + list(loc["open"]):
+                if coin not in done and coin not in opened:
+                    opened.append(coin)
+            chosen = {"open": opened, "done": done, "gen": loc["gen"] or rem["gen"]}
+        else:
+            chosen = loc or rem
+        chosen = {
+            "open": [c for c in chosen["open"] if c not in chosen["done"]],
+            "done": list(chosen["done"]),
+            "gen": chosen["gen"],
+            "pending_alert": bool(chosen.get("pending_alert")) or bool(chosen["open"]),
+        }
+        if chosen["open"] or chosen["done"] or chosen.get("pending_alert"):
+            if _gap_keep(hour, now, chosen):
+                out[str(hour)] = chosen
+    return out
 
 
 def merge_into(state, disk):
@@ -79,6 +246,14 @@ def merge_into(state, disk):
         if item not in done:
             done.append(item)
     state["bars_done"] = done[-240:]
+    notices = dict(state.get("notices") or {})
+    for key, value in (disk.get("notices") or {}).items():
+        notices.setdefault(key, value)
+    state["notices"] = notices
+    state["claims"] = merge_claim_maps(
+        disk.get("claims"), state.get("claims"), state.get("sent"),
+    )
+    state["coin_gaps"] = _merge_coin_gaps(disk.get("coin_gaps"), state.get("coin_gaps"))
     ids = {p.get("event_id") for p in state.get("positions") or []}
     for pos in disk.get("positions") or []:
         if not isinstance(pos, dict):
@@ -113,6 +288,11 @@ def merge_live(local, remote):
     out = dict(local)
     out["sent"] = sent
     out["bars_done"] = bars[-240:]
+    notices = dict(remote.get("notices") or {})
+    notices.update(local.get("notices") or {})
+    out["notices"] = notices
+    out["claims"] = merge_claim_maps(remote.get("claims"), local.get("claims"), sent)
+    out["coin_gaps"] = _merge_coin_gaps(remote.get("coin_gaps"), local.get("coin_gaps"))
     out["positions"] = kept
     out["closed"] = list(closed.values())[-500:]
     if closed:

@@ -59,7 +59,7 @@ def abort(text, label):
 for path in base.rglob("*"):
     if not path.is_file():
         continue
-    if path.name not in {"state.json", "fills.jsonl", "events.jsonl"}:
+    if path.name not in {"state.json", "fills.jsonl", "events.jsonl", "market.json"}:
         continue
     abort(path.read_text(encoding="utf-8", errors="replace"), path.name)
 print("seg_live sin secretos")
@@ -73,8 +73,10 @@ export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 fetch_tip() {
   # El "+" actualiza el ref local aunque el paper haya reescrito la rama.
   # Git lo anuncia como "(forced update)": es ese ref, no un push forzado.
-  git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/origin/detector-state" >&2
-  git rev-parse refs/remotes/origin/detector-state
+  # Si el fetch falla, no se devuelve el tip local viejo: eso fingiría
+  # haber comprobado el remoto.
+  git fetch --no-tags --depth=1 origin "+refs/heads/detector-state:refs/remotes/origin/detector-state" >&2 || return 1
+  git rev-parse --verify refs/remotes/origin/detector-state
 }
 
 build_commit() {
@@ -83,6 +85,9 @@ build_commit() {
   index=$(mktemp)
   export GIT_INDEX_FILE="$index"
   git read-tree "$parent"
+  # La caché de velas no vive en detector-state: cada fetch de esa rama
+  # la bajaría también el vigilante y copy_hl.
+  git rm --cached --ignore-unmatch seg_live/market.json >/dev/null 2>&1 || true
   add_one() {
     local rel="$1"
     local file="$2"
@@ -110,11 +115,17 @@ build_commit() {
   printf '%s' "$commit"
 }
 
+attempts="${SEG_LIVE_PUSH_ATTEMPTS:-6}"
+pause="${SEG_LIVE_PUSH_SLEEP:-2}"
+if ! [[ "$attempts" =~ ^[0-9]+$ ]]; then attempts=6; fi
+if ! [[ "$pause" =~ ^[0-9]+$ ]]; then pause=2; fi
+if (( attempts < 1 )); then attempts=1; fi
+if (( attempts > 6 )); then attempts=6; fi
 pushed=0
-for i in 1 2 3 4 5 6; do
+for ((i = 1; i <= attempts; i++)); do
   if ! parent=$(fetch_tip); then
     echo "No se pudo leer detector-state (intento ${i})." >&2
-    sleep $((i * 2))
+    sleep $((i * pause))
     continue
   fi
   python3 - "$BASE/state.json" "$parent" <<'PY'
@@ -135,7 +146,7 @@ PY
     break
   fi
   echo "Push de seg_live rechazado (intento ${i}). Se reintenta sobre el tip nuevo."
-  sleep $((i * 2))
+  sleep $((i * pause))
 done
 
 if [[ "$pushed" -ne 1 ]]; then

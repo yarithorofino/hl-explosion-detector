@@ -1,17 +1,31 @@
 """Lectura pública de Hyperliquid: posiciones de una wallet y mark. Sin claves."""
 import json
+import urllib.error
 import urllib.request
 
 from seg_live.http import json_request
+from seg_live.pace import PACE, InfoError, endpoint_name, info_weight
 
 API = "https://api.hyperliquid.xyz/info"
 
 
 def post(body, timeout=20):
+    """Una lectura. El peso entra en el mismo limitador que las velas del motor."""
+    PACE.acquire(info_weight(endpoint_name(body), 0))
     data = json.dumps(body).encode()
     req = json_request(API, data)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as exc:
+        retry = None
+        headers = getattr(exc, "headers", None)
+        if headers is not None:
+            try:
+                retry = headers.get("Retry-After")
+            except Exception:
+                retry = None
+        raise InfoError(exc.code, endpoint_name(body), retry) from None
 
 
 def parse_positions(state):
