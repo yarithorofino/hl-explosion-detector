@@ -250,12 +250,21 @@ def build_market(now, cache=None, persist=None):
     if persist is None:
         persist = bool((os.environ.get("SEG_LIVE_BASE") or "").strip())
 
-    def _flush():
-        """Escritura atómica. Una pasada cortada conserva las monedas ya hechas."""
+    every = 10
+    raw_every = (os.environ.get("SEG_MARKET_FLUSH_EVERY") or "").strip()
+    if raw_every.isdigit() and int(raw_every) >= 1:
+        every = int(raw_every)
+    since_flush = {"n": 0}
+
+    def _flush(force=False):
+        """Escritura atómica cada N monedas, al final y si la pasada se corta."""
         if not persist:
+            return
+        if not force and since_flush["n"] < every:
             return
         try:
             write_cache(_cache_path(), store)
+            since_flush["n"] = 0
         except OSError:
             errors.append("no se pudo guardar la caché de velas")
 
@@ -263,67 +272,70 @@ def build_market(now, cache=None, persist=None):
     forming = {}
     errors = []
     failed = []
-    for seg, tfs in need.items():
-        for coin in SEGMENTS[seg]:
-            try:
-                cached = coin_rows(store, coin, "1h")
-                fetch_ms, incremental = plan_start(
-                    cached, start_ms,
-                    width=CANDLE_WIDTH, max_hole_ms=MAX_CANDLE_HOLE_MS,
-                    overlap_ms=OVERLAP_HOURS * 3_600_000,
-                )
-                raw = hl.candles(coin, "1h", fetch_ms, end_ms + 3_600_000, now_ms=now_ms)
-                fresh = _df_to_rows(raw)
-                rows = merge_rows(cached, fresh, CANDLE_WIDTH) if incremental else fresh
-                closed_rows = drop_open_rows(rows, now_ms)
-                if not series_ok(closed_rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS):
-                    raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000, now_ms=now_ms)
-                    rows = _df_to_rows(raw)
+    try:
+        for seg, tfs in need.items():
+            for coin in SEGMENTS[seg]:
+                try:
+                    cached = coin_rows(store, coin, "1h")
+                    fetch_ms, incremental = plan_start(
+                        cached, start_ms,
+                        width=CANDLE_WIDTH, max_hole_ms=MAX_CANDLE_HOLE_MS,
+                        overlap_ms=OVERLAP_HOURS * 3_600_000,
+                    )
+                    raw = hl.candles(coin, "1h", fetch_ms, end_ms + 3_600_000, now_ms=now_ms)
+                    fresh = _df_to_rows(raw)
+                    rows = merge_rows(cached, fresh, CANDLE_WIDTH) if incremental else fresh
                     closed_rows = drop_open_rows(rows, now_ms)
-                if (
-                    not closed_rows
-                    or not has_close_at_floor(closed_rows, now_ms)
-                    or not series_ok(closed_rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS)
-                ):
-                    errors.append(f"{coin}: sin la vela que acaba de cerrar")
-                    failed.append(coin)
-                    continue
-                # split_closed ve la vela en formación: de ahí sale la apertura.
-                closed, open_px = hl.split_closed(_rows_to_df(rows), now_ts, "1h")
-                if closed is None or len(closed) < 1500:
-                    errors.append(f"{coin}: sin velas suficientes")
-                    failed.append(coin)
-                    continue
-                closed = closed.copy()
-                closed["qv"] = closed.v * closed.c
-                put_coin(store, coin, candles=closed_rows)
-                fund = None
-                if need_fund and seg == "midcaps":
-                    try:
-                        cached_fund = coin_rows(store, coin, "fund")
-                        fund_ms, fund_inc = plan_start(
-                            cached_fund, fund_full,
-                            width=FUND_WIDTH, max_hole_ms=MAX_FUND_HOLE_MS,
-                            overlap_ms=FUND_OVERLAP_HOURS * 3_600_000,
-                        )
-                        got = hl.funding_rows(coin, fund_ms, end_ms)
-                        fund_rows = merge_rows(cached_fund, got, FUND_WIDTH) if fund_inc else got
-                        put_coin(store, coin, fund=fund_rows)
-                        fund = hl.funding_frame(fund_rows)
-                    except Exception:
-                        errors.append(f"{coin}: sin funding")
+                    if not series_ok(closed_rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS):
+                        raw = hl.candles(coin, "1h", start_ms, end_ms + 3_600_000, now_ms=now_ms)
+                        rows = _df_to_rows(raw)
+                        closed_rows = drop_open_rows(rows, now_ms)
+                    if (
+                        not closed_rows
+                        or not has_close_at_floor(closed_rows, now_ms)
+                        or not series_ok(closed_rows, CANDLE_WIDTH, MAX_CANDLE_HOLE_MS)
+                    ):
+                        errors.append(f"{coin}: sin la vela que acaba de cerrar")
                         failed.append(coin)
                         continue
-                frames[coin] = {}
-                for tf in tfs:
-                    frames[coin][tf] = frame(closed, tf, fund if tf == "4h" or seg == "midcaps" else None)
-                if open_px is not None:
-                    forming[coin] = open_px
-                _flush()
-            except Exception as exc:
-                errors.append(f"{coin}: {_error_publico(exc)}")
-                failed.append(coin)
-    _flush()
+                    # split_closed ve la vela en formación: de ahí sale la apertura.
+                    closed, open_px = hl.split_closed(_rows_to_df(rows), now_ts, "1h")
+                    if closed is None or len(closed) < 1500:
+                        errors.append(f"{coin}: sin velas suficientes")
+                        failed.append(coin)
+                        continue
+                    closed = closed.copy()
+                    closed["qv"] = closed.v * closed.c
+                    put_coin(store, coin, candles=closed_rows)
+                    fund = None
+                    if need_fund and seg == "midcaps":
+                        try:
+                            cached_fund = coin_rows(store, coin, "fund")
+                            fund_ms, fund_inc = plan_start(
+                                cached_fund, fund_full,
+                                width=FUND_WIDTH, max_hole_ms=MAX_FUND_HOLE_MS,
+                                overlap_ms=FUND_OVERLAP_HOURS * 3_600_000,
+                            )
+                            got = hl.funding_rows(coin, fund_ms, end_ms)
+                            fund_rows = merge_rows(cached_fund, got, FUND_WIDTH) if fund_inc else got
+                            put_coin(store, coin, fund=fund_rows)
+                            fund = hl.funding_frame(fund_rows)
+                        except Exception:
+                            errors.append(f"{coin}: sin funding")
+                            failed.append(coin)
+                            continue
+                    frames[coin] = {}
+                    for tf in tfs:
+                        frames[coin][tf] = frame(closed, tf, fund if tf == "4h" or seg == "midcaps" else None)
+                    if open_px is not None:
+                        forming[coin] = open_px
+                    since_flush["n"] += 1
+                    _flush()
+                except Exception as exc:
+                    errors.append(f"{coin}: {_error_publico(exc)}")
+                    failed.append(coin)
+    finally:
+        _flush(force=True)
     return frames, forming, errors, failed
 
 

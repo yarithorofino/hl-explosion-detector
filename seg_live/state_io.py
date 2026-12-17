@@ -74,6 +74,8 @@ def migrate_state(state):
         state["claims"] = {}
     if not isinstance(state.get("coin_gaps"), dict):
         state["coin_gaps"] = {}
+    if not isinstance(state.get("coin_fail_notice"), dict):
+        state["coin_fail_notice"] = {}
     return state
 
 
@@ -160,7 +162,7 @@ def merge_claim_maps(remote_map, local_map, sent, now=None):
 
 
 # No se poda dentro de la ventana que el motor todavía recorre (48 h).
-# Un hueco abierto, o uno que aún no avisó, se conserva aunque sea más viejo.
+# Pasada esa ventana también se tira un hueco abierto: el motor avisa antes.
 GAP_KEEP = timedelta(hours=48)
 
 
@@ -180,22 +182,22 @@ def _gap_record(value):
 
 
 def _gap_keep(hour, now, record=None):
-    rec = record or {}
-    if rec.get("open"):
-        return True
-    if rec.get("pending_alert"):
-        return True
+    """También se poda un hueco abierto si ya pasó GAP_KEEP.
+
+    El motor avisa de esas monedas antes de tirarlas. pending_alert no
+    alarga el registro: si no quedan monedas abiertas, el flag se apaga.
+    """
     text = str(hour).replace("Z", "+00:00")
     try:
         at = datetime.fromisoformat(text)
     except ValueError:
-        return False
+        return True
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
     return now - at.astimezone(timezone.utc) <= GAP_KEEP
 
 
-def _merge_coin_gaps(remote, local, now=None):
+def _merge_coin_gaps(remote, local, now=None, stale=None):
     """La pasada que tocó la hora manda. Una moneda en `done` no vuelve a `open`."""
     remote = remote if isinstance(remote, dict) else {}
     local = local if isinstance(local, dict) else {}
@@ -222,15 +224,32 @@ def _merge_coin_gaps(remote, local, now=None):
             chosen = {"open": opened, "done": done, "gen": loc["gen"] or rem["gen"]}
         else:
             chosen = loc or rem
+        opened = [c for c in chosen["open"] if c not in chosen["done"]]
         chosen = {
-            "open": [c for c in chosen["open"] if c not in chosen["done"]],
+            "open": opened,
             "done": list(chosen["done"]),
             "gen": chosen["gen"],
-            "pending_alert": bool(chosen.get("pending_alert")) or bool(chosen["open"]),
+            "pending_alert": bool(opened),
         }
-        if chosen["open"] or chosen["done"] or chosen.get("pending_alert"):
-            if _gap_keep(hour, now, chosen):
-                out[str(hour)] = chosen
+        if not _gap_keep(hour, now, chosen):
+            if opened and stale is not None:
+                stale.append({"hour": str(hour), "coins": list(opened)})
+            continue
+        if chosen["open"] or chosen["done"]:
+            out[str(hour)] = chosen
+    return out
+
+
+def _merge_fail_notice(remote, local):
+    """La marca más nueva gana: es el reloj del aviso de 'sin velas'."""
+    out = {}
+    for src in (remote, local):
+        if not isinstance(src, dict):
+            continue
+        for coin, stamp in src.items():
+            text = str(stamp or "")
+            if text and text > str(out.get(coin) or ""):
+                out[str(coin)] = text
     return out
 
 
@@ -253,7 +272,23 @@ def merge_into(state, disk):
     state["claims"] = merge_claim_maps(
         disk.get("claims"), state.get("claims"), state.get("sent"),
     )
-    state["coin_gaps"] = _merge_coin_gaps(disk.get("coin_gaps"), state.get("coin_gaps"))
+    stale = []
+    state["coin_gaps"] = _merge_coin_gaps(
+        disk.get("coin_gaps"), state.get("coin_gaps"), stale=stale,
+    )
+    if stale:
+        bag = state.setdefault("_stale_gap_alerts", [])
+        if not isinstance(bag, list):
+            bag = []
+            state["_stale_gap_alerts"] = bag
+        seen = {item.get("hour") for item in bag if isinstance(item, dict)}
+        for item in stale:
+            if item["hour"] not in seen:
+                bag.append(item)
+                seen.add(item["hour"])
+    state["coin_fail_notice"] = _merge_fail_notice(
+        disk.get("coin_fail_notice"), state.get("coin_fail_notice"),
+    )
     ids = {p.get("event_id") for p in state.get("positions") or []}
     for pos in disk.get("positions") or []:
         if not isinstance(pos, dict):
@@ -293,6 +328,10 @@ def merge_live(local, remote):
     out["notices"] = notices
     out["claims"] = merge_claim_maps(remote.get("claims"), local.get("claims"), sent)
     out["coin_gaps"] = _merge_coin_gaps(remote.get("coin_gaps"), local.get("coin_gaps"))
+    out["coin_fail_notice"] = _merge_fail_notice(
+        remote.get("coin_fail_notice"), local.get("coin_fail_notice"),
+    )
+    out.pop("_stale_gap_alerts", None)
     out["positions"] = kept
     out["closed"] = list(closed.values())[-500:]
     if closed:
