@@ -1,0 +1,213 @@
+{"at": "2026-12-15T15:17:05Z", "msg": "resumen abiertas=0 R_vivo=0.000 R_desde_rearme=0.000 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T07:39:05Z", "msg": "resumen abiertas=0 R_vivo=0.000 R_desde_rearme=0.000 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T12:07:28Z", "msg": "resumen abiertas=0 R_vivo=0.000 R_desde_rearme=0.000 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T13:07:08Z", "msg": "resumen abiertas=0 R_vivo=0.000 R_desde_rearme=0.000 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T14:06:57Z", "msg": "sin lectura de la wallet; las entradas por confirmar siguen abiertas"}
+{"at": "2026-12-16T14:06:57Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T15:07:03Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T16:07:04Z", "msg": "sin lectura de la wallet; las entradas por confirmar siguen abiertas"}
+{"at": "2026-12-16T16:07:04Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T17:07:07Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T18:06:49Z", "msg": "sin lectura de la wallet; las entradas por confirmar siguen abiertas"}
+{"at": "2026-12-16T18:06:49Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T19:06:50Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T20:07:05Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T20:27:12Z", "msg": "vela 2026-12-16T20:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-16T20:27:12Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T20:29:05Z", "msg": "vela 2026-12-16T20:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-16T20:29:05Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T21:06:56Z", "msg": "sin lectura de la wallet; las entradas por confirmar siguen abiertas"}
+{"at": "2026-12-16T21:06:56Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T22:06:36Z", "msg": "sin lectura de la wallet; las entradas por confirmar siguen abiertas"}
+{"at": "2026-12-16T22:06:36Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-16T23:07:17Z", "msg": "resumen abiertas=0 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T00:07:08Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"best_bid_ask_limit\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":5.4,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.04068},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"orderTypeSettings\":{\"postOnly\":true,\"maxAttempts\":3,\"afterMaxAttemptsReached\":\"cancel\",\"maxChaseDistance\":0.0025},\"takeProfits\":[{\"priceDeviation\":0.04068,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"INJ-USDC\"}"}
+{"at": "2026-12-17T00:07:08Z", "msg": "entrada MID_ICHI_SHORT INJ short post-only tamaño=5.4 entrada=4.7358 stop=4.9284529 tp=4.5431471 riesgo=1.04"}
+{"at": "2026-12-17T00:07:08Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T01:06:47Z", "msg": "sin lectura de la wallet; las entradas por confirmar siguen abiertas"}
+{"at": "2026-12-17T01:06:47Z", "msg": "fill estimado MID_ICHI_SHORT INJ límite=4.7358 (post-only)"}
+{"at": "2026-12-17T01:06:47Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T01:10:22Z", "msg": "vela 2026-12-17T01:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T01:10:22Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T01:38:33Z", "msg": "vela 2026-12-17T01:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T01:38:33Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T01:40:16Z", "msg": "vela 2026-12-17T01:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T01:40:16Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T02:07:10Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T03:07:05Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T04:06:57Z", "msg": "sin lectura de la wallet; las entradas por confirmar siguen abiertas"}
+{"at": "2026-12-17T04:06:57Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T05:07:04Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T06:07:05Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T07:12:58Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"best_bid_ask_limit\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":1885.0,\"leverage\":3,\"stopLoss\":{\"priceDeviation\":0.023517},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"orderTypeSettings\":{\"postOnly\":true,\"maxAttempts\":3,\"afterMaxAttemptsReached\":\"cancel\",\"maxChaseDistance\":0.0025},\"takeProfits\":[{\"priceDeviation\":0.047035,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"POPCAT-USDC\"}"}
+{"at": "2026-12-17T07:12:58Z", "msg": "entrada MEM_KMR_SHORT POPCAT short post-only a tiempo tamaño=1885.0 envio=0.023674 entrada=0.023674 stop=0.024230751 tp=0.022560498 riesgo=1.05"}
+{"at": "2026-12-17T07:12:58Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T07:52:55Z", "msg": "fill estimado MEM_KMR_SHORT POPCAT límite=0.023632 (post-only)"}
+{"at": "2026-12-17T07:52:55Z", "msg": "vela 2026-12-17T07:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T07:52:55Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T07:54:21Z", "msg": "vela 2026-12-17T07:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T07:54:21Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T08:06:20Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T09:06:47Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"best_bid_ask_limit\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":1195.0,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.019287},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"orderTypeSettings\":{\"postOnly\":true,\"maxAttempts\":3,\"afterMaxAttemptsReached\":\"cancel\",\"maxChaseDistance\":0.0025},\"takeProfits\":[{\"priceDeviation\":0.038574,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"DOGE-USDC\"}"}
+{"at": "2026-12-17T09:06:47Z", "msg": "entrada MEM_KMR_SHORT DOGE short post-only a tiempo tamaño=1195.0 envio=0.045557 entrada=0.045557 stop=0.04643565 tp=0.0437997 riesgo=1.05"}
+{"at": "2026-12-17T09:06:47Z", "msg": "resumen abiertas=3 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T10:06:13Z", "msg": "fill estimado MEM_KMR_SHORT DOGE límite=0.045535 (post-only)"}
+{"at": "2026-12-17T10:06:13Z", "msg": "resumen abiertas=3 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T11:06:37Z", "msg": "resumen abiertas=3 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=0.000 dry_run=sí pausa=no"}
+{"at": "2026-12-17T12:07:07Z", "msg": "cierre inferido MID_ICHI_SHORT INJ por sl en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-17T12:07:07Z", "msg": "salida ensayo MID_ICHI_SHORT INJ sl R=-1.047"}
+{"at": "2026-12-17T12:07:07Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"best_bid_ask_limit\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":327.0,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.029162},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"orderTypeSettings\":{\"postOnly\":true,\"maxAttempts\":3,\"afterMaxAttemptsReached\":\"cancel\",\"maxChaseDistance\":0.0025},\"takeProfits\":[{\"priceDeviation\":0.058324,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"WIF-USDC\"}"}
+{"at": "2026-12-17T12:07:07Z", "msg": "entrada MEM_KMR_SHORT WIF short post-only a tiempo tamaño=327.0 envio=0.1101 entrada=0.1101 stop=0.11331072 tp=0.10367855 riesgo=1.05"}
+{"at": "2026-12-17T12:07:07Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":5.81,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.030328},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"takeProfits\":[{\"priceDeviation\":0.030328,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"AVAX-USDC\"}"}
+{"at": "2026-12-17T12:07:07Z", "msg": "entrada MID_FUND_SHORT AVAX short mercado a tiempo tamaño=5.81 envio=5.9575 entrada=5.9575 stop=6.1381815 tp=5.7768185 riesgo=1.05"}
+{"at": "2026-12-17T12:07:07Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-1.047 dry_run=sí pausa=no"}
+{"at": "2026-12-17T13:06:58Z", "msg": "fill estimado MEM_KMR_SHORT WIF límite=0.11015 (post-only)"}
+{"at": "2026-12-17T13:06:58Z", "msg": "cierre inferido MEM_KMR_SHORT POPCAT por sl en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-17T13:06:58Z", "msg": "salida ensayo MEM_KMR_SHORT POPCAT sl R=-1.106"}
+{"at": "2026-12-17T13:06:58Z", "msg": "resumen abiertas=3 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-2.153 dry_run=sí pausa=no"}
+{"at": "2026-12-17T14:06:30Z", "msg": "signal_missed hora=2026-12-17T12:00:00Z motivo=sin_velas monedas=PNUT"}
+{"at": "2026-12-17T14:06:30Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"best_bid_ask_limit\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":23035.0,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.014311},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"orderTypeSettings\":{\"postOnly\":true,\"maxAttempts\":3,\"afterMaxAttemptsReached\":\"cancel\",\"maxChaseDistance\":0.0025},\"takeProfits\":[{\"priceDeviation\":0.028623,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"KSHIB-USDC\"}"}
+{"at": "2026-12-17T14:06:30Z", "msg": "entrada MEM_KMR_SHORT kSHIB short post-only a tiempo tamaño=23035.0 envio=0.003185 entrada=0.003185 stop=0.0032305817 tp=0.0030938366 riesgo=1.05"}
+{"at": "2026-12-17T14:06:30Z", "msg": "signal_missed hora=2026-12-17T12:00:00Z motivo=sin_velas"}
+{"at": "2026-12-17T14:06:30Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-2.153 dry_run=sí pausa=no"}
+{"source": "seg_guard", "at": "2026-12-17T14:05:14Z", "type": "signal_missed", "reason": "sin_velas", "delay_s": 7514, "dry_run": true, "hour": "2026-12-17T12:00:00Z", "coins": ["PNUT"]}
+{"at": "2026-12-17T14:41:07Z", "msg": "fill estimado MEM_KMR_SHORT kSHIB límite=0.003185 (post-only)"}
+{"at": "2026-12-17T14:41:07Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-2.153 dry_run=sí pausa=no"}
+{"at": "2026-12-17T15:06:57Z", "msg": "cierre inferido MEM_KMR_SHORT DOGE por sl en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-17T15:06:57Z", "msg": "salida ensayo MEM_KMR_SHORT DOGE sl R=-1.130"}
+{"at": "2026-12-17T15:06:57Z", "msg": "cierre inferido MEM_KMR_SHORT WIF por sl en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-17T15:06:57Z", "msg": "salida ensayo MEM_KMR_SHORT WIF sl R=-1.086"}
+{"at": "2026-12-17T15:06:57Z", "msg": "cierre inferido MEM_KMR_SHORT kSHIB por sl en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-17T15:06:57Z", "msg": "salida ensayo MEM_KMR_SHORT kSHIB sl R=-1.175"}
+{"at": "2026-12-17T15:06:57Z", "msg": "signal_missed hora=2026-12-17T13:00:00Z motivo=sin_velas monedas=PNUT"}
+{"at": "2026-12-17T15:06:57Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-5.543 dry_run=sí pausa=no"}
+{"at": "2026-12-17T15:23:33Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-5.543 dry_run=sí pausa=no"}
+{"at": "2026-12-17T16:06:29Z", "msg": "signal_missed hora=2026-12-17T14:00:00Z motivo=sin_velas monedas=PNUT"}
+{"at": "2026-12-17T16:06:29Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"best_bid_ask_limit\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":1001.0,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.022479},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"orderTypeSettings\":{\"postOnly\":true,\"maxAttempts\":3,\"afterMaxAttemptsReached\":\"cancel\",\"maxChaseDistance\":0.0025},\"takeProfits\":[{\"priceDeviation\":0.044959,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"DOGE-USDC\"}"}
+{"at": "2026-12-17T16:06:29Z", "msg": "entrada MEM_KMR_SHORT DOGE short post-only a tiempo tamaño=1001.0 envio=0.046646 entrada=0.046646 stop=0.047694571 tp=0.044548858 riesgo=1.05"}
+{"at": "2026-12-17T16:06:29Z", "msg": "signal_skipped MEM_RSI_SHORT DOGE short vela=2026-12-17T15:00:00Z motivo=ocupada retraso=313s"}
+{"at": "2026-12-17T16:06:29Z", "msg": "salto MEM_RSI_SHORT DOGE: ya hay una posición en la moneda"}
+{"at": "2026-12-17T16:06:29Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-5.543 dry_run=sí pausa=no"}
+{"source": "seg_guard", "at": "2026-12-17T16:05:13Z", "type": "signal_skipped", "reason": "ocupada", "delay_s": 313, "dry_run": true, "strategy": "MEM_RSI_SHORT", "coin": "DOGE", "side": "short", "signal_time": "2026-12-17T15:00:00Z"}
+{"at": "2026-12-17T17:06:57Z", "msg": "fill estimado MEM_KMR_SHORT DOGE límite=0.046618 (post-only)"}
+{"at": "2026-12-17T17:06:57Z", "msg": "signal_missed hora=2026-12-17T15:00:00Z motivo=sin_velas monedas=PNUT"}
+{"at": "2026-12-17T17:06:57Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-5.543 dry_run=sí pausa=no"}
+{"at": "2026-12-17T18:06:24Z", "msg": "cierre inferido MEM_KMR_SHORT DOGE por sl en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-17T18:06:24Z", "msg": "salida ensayo MEM_KMR_SHORT DOGE sl R=-1.111"}
+{"at": "2026-12-17T18:06:24Z", "msg": "signal_missed hora=2026-12-17T16:00:00Z motivo=sin_velas monedas=PNUT"}
+{"at": "2026-12-17T18:06:24Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T19:06:08Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T19:26:30Z", "msg": "vela 2026-12-17T19:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T19:26:30Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T19:58:57Z", "msg": "vela 2026-12-17T19:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T19:58:57Z", "msg": "resumen abiertas=1 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T20:06:34Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":87.6,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.04758},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"takeProfits\":[{\"priceDeviation\":0.04758,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"TIA-USDC\"}"}
+{"at": "2026-12-17T20:06:34Z", "msg": "entrada MID_FUND_SHORT TIA short mercado a tiempo tamaño=87.6 envio=0.25185 entrada=0.25185 stop=0.26383302 tp=0.23986698 riesgo=1.05"}
+{"at": "2026-12-17T20:06:34Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T21:06:57Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T22:06:21Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T23:06:44Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T23:09:57Z", "msg": "vela 2026-12-17T23:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T23:09:57Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-17T23:53:40Z", "msg": "vela 2026-12-17T23:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-17T23:53:40Z", "msg": "resumen abiertas=2 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T00:07:21Z", "msg": "signal_skipped MID_KMR_SHORT AVAX short vela=2026-12-17T20:00:00Z motivo=ocupada retraso=357s"}
+{"at": "2026-12-18T00:07:21Z", "msg": "salto MID_KMR_SHORT AVAX: ya hay una posición en la moneda"}
+{"at": "2026-12-18T00:07:21Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":26.4,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.069554},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"trailingStop\":{\"activation\":0.013911,\"execute\":0.083465},\"pair\":\"DOT-USDC\"}"}
+{"at": "2026-12-18T00:07:21Z", "msg": "entrada MID_KMR_SHORT DOT short mercado a tiempo tamaño=26.4 envio=0.57015 entrada=0.57015 stop=0.60980625 tp=— riesgo=1.05"}
+{"at": "2026-12-18T00:07:21Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":2.2,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.062525},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"trailingStop\":{\"activation\":0.012505,\"execute\":0.07503},\"pair\":\"LINK-USDC\"}"}
+{"at": "2026-12-18T00:07:21Z", "msg": "entrada MID_KMR_SHORT LINK short mercado a tiempo tamaño=2.2 envio=7.4552 entrada=7.4552 stop=7.9213387 tp=— riesgo=1.03"}
+{"at": "2026-12-18T00:07:21Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":229.5,\"leverage\":4,\"stopLoss\":{\"priceDeviation\":0.071373},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"trailingStop\":{\"activation\":0.014275,\"execute\":0.085647},\"pair\":\"OP-USDC\"}"}
+{"at": "2026-12-18T00:07:21Z", "msg": "entrada MID_KMR_SHORT OP short mercado a tiempo tamaño=229.5 envio=0.06409 entrada=0.06409 stop=0.068664284 tp=— riesgo=1.05"}
+{"at": "2026-12-18T00:07:21Z", "msg": "signal_skipped MID_KMR_SHORT ARB short vela=2026-12-17T20:00:00Z motivo=envio retraso=357s"}
+{"at": "2026-12-18T00:07:21Z", "msg": "salto MID_KMR_SHORT ARB: no se pudo reservar"}
+{"at": "2026-12-18T00:07:21Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":0.16,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.068089},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"trailingStop\":{\"activation\":0.013618,\"execute\":0.081707},\"pair\":\"AAVE-USDC\"}"}
+{"at": "2026-12-18T00:07:21Z", "msg": "entrada MID_KMR_SHORT AAVE short mercado a tiempo tamaño=0.16 envio=91.633 entrada=91.633 stop=97.872187 tp=— riesgo=1.00"}
+{"at": "2026-12-18T00:07:21Z", "msg": "signal_skipped MID_KMR_SHORT UNI short vela=2026-12-17T20:00:00Z motivo=max_positions retraso=357s"}
+{"at": "2026-12-18T00:07:21Z", "msg": "salto MID_KMR_SHORT UNI: tope de 6 posiciones"}
+{"at": "2026-12-18T00:07:21Z", "msg": "signal_skipped MID_KMR_SHORT SUI short vela=2026-12-17T20:00:00Z motivo=max_positions retraso=357s"}
+{"at": "2026-12-18T00:07:21Z", "msg": "salto MID_KMR_SHORT SUI: tope de 6 posiciones"}
+{"at": "2026-12-18T00:07:21Z", "msg": "signal_skipped MID_KMR_SHORT TIA short vela=2026-12-17T20:00:00Z motivo=ocupada retraso=357s"}
+{"at": "2026-12-18T00:07:21Z", "msg": "salto MID_KMR_SHORT TIA: ya hay una posición en la moneda"}
+{"at": "2026-12-18T00:07:21Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"source": "seg_guard", "at": "2026-12-18T00:05:57Z", "type": "signal_skipped", "reason": "ocupada", "delay_s": 357, "dry_run": true, "strategy": "MID_KMR_SHORT", "coin": "AVAX", "side": "short", "signal_time": "2026-12-17T20:00:00Z"}
+{"source": "seg_guard", "at": "2026-12-18T00:05:57Z", "type": "signal_skipped", "reason": "envio", "delay_s": 357, "dry_run": true, "strategy": "MID_KMR_SHORT", "coin": "ARB", "side": "short", "signal_time": "2026-12-17T20:00:00Z"}
+{"source": "seg_guard", "at": "2026-12-18T00:05:57Z", "type": "signal_skipped", "reason": "max_positions", "delay_s": 357, "dry_run": true, "strategy": "MID_KMR_SHORT", "coin": "UNI", "side": "short", "signal_time": "2026-12-17T20:00:00Z"}
+{"source": "seg_guard", "at": "2026-12-18T00:05:57Z", "type": "signal_skipped", "reason": "max_positions", "delay_s": 357, "dry_run": true, "strategy": "MID_KMR_SHORT", "coin": "SUI", "side": "short", "signal_time": "2026-12-17T20:00:00Z"}
+{"source": "seg_guard", "at": "2026-12-18T00:05:57Z", "type": "signal_skipped", "reason": "ocupada", "delay_s": 357, "dry_run": true, "strategy": "MID_KMR_SHORT", "coin": "TIA", "side": "short", "signal_time": "2026-12-17T20:00:00Z"}
+{"at": "2026-12-18T00:13:59Z", "msg": "signal_skipped MID_KMR_SHORT ARB short vela=2026-12-17T20:00:00Z motivo=max_positions retraso=769s"}
+{"at": "2026-12-18T00:13:59Z", "msg": "salto MID_KMR_SHORT ARB: tope de 6 posiciones"}
+{"at": "2026-12-18T00:13:59Z", "msg": "salto MID_KMR_SHORT AAVE: señal ya registrada"}
+{"at": "2026-12-18T00:13:59Z", "msg": "salto MID_KMR_SHORT UNI: tope de 6 posiciones"}
+{"at": "2026-12-18T00:13:59Z", "msg": "salto MID_KMR_SHORT SUI: tope de 6 posiciones"}
+{"at": "2026-12-18T00:13:59Z", "msg": "salto MID_KMR_SHORT TIA: ya hay una posición en la moneda"}
+{"at": "2026-12-18T00:13:59Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"source": "seg_guard", "at": "2026-12-18T00:12:49Z", "type": "signal_skipped", "reason": "max_positions", "delay_s": 769, "dry_run": true, "strategy": "MID_KMR_SHORT", "coin": "ARB", "side": "short", "signal_time": "2026-12-17T20:00:00Z"}
+{"at": "2026-12-18T01:06:24Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T02:06:49Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T02:48:41Z", "msg": "vela 2026-12-18T02:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-18T02:48:41Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T03:06:13Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T04:06:37Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T05:07:02Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T05:55:25Z", "msg": "vela 2026-12-18T05:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-18T05:55:25Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T06:06:49Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T07:06:08Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T08:06:26Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T08:54:25Z", "msg": "vela 2026-12-18T08:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-18T08:54:25Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T09:06:47Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T10:07:05Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T11:06:24Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T12:06:33Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T13:07:15Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T13:23:39Z", "msg": "vela 2026-12-18T13:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-18T13:23:39Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T14:06:36Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T15:06:57Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T15:27:21Z", "msg": "vela 2026-12-18T15:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-18T15:27:21Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T16:06:18Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T17:06:39Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T18:06:35Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T18:24:50Z", "msg": "vela 2026-12-18T18:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-18T18:24:50Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T19:07:00Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T20:06:26Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T21:06:52Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T22:06:18Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T22:27:25Z", "msg": "vela 2026-12-18T22:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-18T22:27:25Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T23:06:43Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-18T23:57:46Z", "msg": "vela 2026-12-18T23:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-18T23:57:46Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-19T00:06:34Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-19T01:06:57Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-19T01:42:29Z", "msg": "vela 2026-12-19T01:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-19T01:42:29Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-19T02:06:18Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-19T03:06:40Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-6.654 dry_run=sí pausa=no"}
+{"at": "2026-12-19T04:07:05Z", "msg": "cierre inferido MID_FUND_SHORT AVAX por sl en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-19T04:07:05Z", "msg": "salida ensayo MID_FUND_SHORT AVAX sl R=-1.063"}
+{"at": "2026-12-19T04:07:05Z", "msg": "cierre inferido MID_KMR_SHORT LINK por trail en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-19T04:07:05Z", "msg": "salida ensayo MID_KMR_SHORT LINK trail R=-1.030"}
+{"at": "2026-12-19T04:07:05Z", "msg": "cierre inferido MID_KMR_SHORT AAVE por trail en la vela; el stop o el TP lo ejecuta el bot, no se manda otro cierre"}
+{"at": "2026-12-19T04:07:05Z", "msg": "salida ensayo MID_KMR_SHORT AAVE trail R=-1.028"}
+{"at": "2026-12-19T04:07:05Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":34.46,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.030788},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"takeProfits\":[{\"priceDeviation\":0.030788,\"portfolio\":1}],\"takeProfitOrderType\":\"best_bid_ask_limit\",\"pair\":\"ATOM-USDC\"}"}
+{"at": "2026-12-19T04:07:05Z", "msg": "entrada MID_FUND_SHORT ATOM short mercado a tiempo tamaño=34.46 envio=0.9895 entrada=0.9895 stop=1.019965 tp=0.959035 riesgo=1.05"}
+{"at": "2026-12-19T04:07:05Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}
+{"at": "2026-12-19T05:06:07Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}
+{"at": "2026-12-19T05:48:45Z", "msg": "vela 2026-12-19T05:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-19T05:48:45Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}
+{"at": "2026-12-19T06:06:27Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}
+{"at": "2026-12-19T07:00:30Z", "msg": "vela 2026-12-19T06:00:00Z ya procesada; no se reenvían entradas"}
+{"at": "2026-12-19T07:00:30Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}
+{"at": "2026-12-19T07:06:47Z", "msg": "resumen abiertas=4 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}
+{"at": "2026-12-19T08:07:13Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":0.17,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.063529},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"trailingStop\":{\"activation\":0.012706,\"execute\":0.076235},\"pair\":\"AAVE-USDC\"}"}
+{"at": "2026-12-19T08:07:13Z", "msg": "entrada MID_KMR_SHORT AAVE short mercado a tiempo tamaño=0.17 envio=96.014 entrada=96.014 stop=102.11365 tp=— riesgo=1.04"}
+{"at": "2026-12-19T08:07:13Z", "msg": "DRY_RUN entry {\"code\":\"***\",\"orderType\":\"market\",\"amountPerTradeType\":\"base\",\"amountPerTrade\":3.2,\"leverage\":5,\"stopLoss\":{\"priceDeviation\":0.064203},\"stopLossOrderType\":\"market\",\"placeConditionalOrdersOnExchange\":true,\"reduceOnly\":false,\"trailingStop\":{\"activation\":0.012841,\"execute\":0.077044},\"pair\":\"INJ-USDC\"}"}
+{"at": "2026-12-19T08:07:13Z", "msg": "entrada MID_KMR_SHORT INJ short mercado a tiempo tamaño=3.2 envio=5.0355 entrada=5.0355 stop=5.3587953 tp=— riesgo=1.03"}
+{"at": "2026-12-19T08:07:13Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}
+{"at": "2026-12-19T09:06:31Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}
+{"at": "2026-12-19T10:06:52Z", "msg": "resumen abiertas=6 R_vivo=0.000 dd_pico_R=0.00 dd_pico_usd=0.00 R_ensayo=-9.775 dry_run=sí pausa=no"}

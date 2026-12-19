@@ -1,0 +1,22 @@
+[
+ {
+  "wallet": "0x10cf58cf9b7ba735a052c0531529b7f81d849247",
+  "at": "2026-12-14T06:03:22+01:00",
+  "reason": "PF30d<1"
+ },
+ {
+  "wallet": "0x3a02d3a9e01ece8dfe1241d1e03f7c0a4bfe78da",
+  "at": "2026-12-14T06:05:44+01:00",
+  "reason": "PF30d<1"
+ },
+ {
+  "wallet": "0xd246c4a039508379cd70ce624cdb7c8b1c991f37",
+  "at": "2026-12-14T06:17:03+01:00",
+  "reason": "PF30d<1"
+ },
+ {
+  "wallet": "0xdb53e8cecf7d57aa0f27670fe993e26aefeb831f",
+  "at": "2026-12-14T06:17:27+01:00",
+  "reason": "PF30d<1"
+ }
+]
