@@ -1,0 +1,29 @@
+{
+ "equity_usdc": 10000.0,
+ "fee_per_side": 0.0007,
+ "last_processed_open_ms": 1798286400000,
+ "last_run": "2026-12-26T16:12:23Z",
+ "pending_entries": [],
+ "pending_exits": [],
+ "positions": [
+  {
+   "atr": 1.8211742758778022,
+   "coin": "HYPE",
+   "ema100": null,
+   "ema200": null,
+   "entry": 64.312,
+   "entry_t": 1797364800000,
+   "highest_high": 70.955,
+   "initial_stop": 58.84847717236659,
+   "mark_entry": 63.357,
+   "risk_usd": 25.0,
+   "side": "long",
+   "signal_t": 1797350400000,
+   "size": 4.575802241285605,
+   "stop": 63.96923660271382
+  }
+ ],
+ "risk_pct": 0.0025,
+ "strategy": "squeeze4h",
+ "version": 1
+}
