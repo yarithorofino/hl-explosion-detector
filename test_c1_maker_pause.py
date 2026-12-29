@@ -73,7 +73,7 @@ class C1MakerPauseTests(unittest.TestCase):
         return {p.name: p.read_bytes() for p in self.c1.iterdir()}
 
     def test_paused_run_skips_only_c1_and_preserves_history(self):
-        self.assertEqual(paper_run.PAUSED_BOOKS, {"c1_maker": "2026-12-29"})
+        self.assertEqual(paper_run.PAUSED_BOOKS["c1_maker"], "2026-12-29")
         self.assertEqual(paper_run.RETIRED_BOOKS, {"trapped_shorts1h"})
         with mock.patch.object(c1_maker, "run", side_effect=AssertionError("c1_maker ran")) as engine:
             self.assertEqual(paper_run.main(), 0)
@@ -88,7 +88,7 @@ class C1MakerPauseTests(unittest.TestCase):
         self.assertIn({"type": "trend4h_entry", "book": "trend4h"}, sent)
         self.assertFalse(any(str(item.get("type", "")).startswith("c1_maker_") for item in sent))
 
-    def test_weekly_keeps_history_and_marks_only_c1_paused(self):
+    def test_weekly_keeps_history_and_marks_paused_books(self):
         self.assertTrue(paper_run.run(self.now))
         weekly = [item for call in self.webhook.call_args_list
                   for item in call.args[0] if item.get("type") == "trend4h_weekly"]
@@ -102,9 +102,11 @@ class C1MakerPauseTests(unittest.TestCase):
         self.assertEqual(c1["cumulative_r"], 0)
         self.assertEqual(c1["win_rate"], 0.5)
         self.assertEqual(c1["open_count"], 0)
-        for name in ("trend4h", "squeeze4h", "trapped_shorts1h"):
-            self.assertNotIn("paused", books[name])
-            self.assertNotIn("paused_since", books[name])
+        for name in paper_run.PAUSED_BOOKS:
+            self.assertTrue(books[name]["paused"])
+            self.assertEqual(books[name]["paused_since"], paper_run.PAUSED_BOOKS[name])
+        self.assertNotIn("paused", books["trapped_shorts1h"])
+        self.assertNotIn("paused_since", books["trapped_shorts1h"])
         self.assertEqual(self.snapshot(), self.before)
         self.assertEqual(paper.load_runner()["last_weekly_sent"], paper.iso_week_id(self.now))
         self.assertFalse(paper_run.send_weekly(self.now, self.now_ms, []))
