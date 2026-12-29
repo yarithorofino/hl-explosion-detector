@@ -25,6 +25,9 @@ import trend4h
 # in detector-state; an open position (if any) is still managed to its exit.
 # trapped_shorts1h: retired 2026-11-30 (no OI history to validate it; 0 trades in 2 weeks).
 RETIRED_BOOKS = {"trapped_shorts1h"}
+# PAUSED 2026-12-29: c1_maker no longer runs. Its data stays untouched.
+# Remove it from PAUSED_BOOKS to resume (the engine catches up paused bars).
+PAUSED_BOOKS = {"c1_maker": "2026-12-29"}
 
 
 def env_flag(name):
@@ -250,6 +253,9 @@ def _weekly_payload(now_ms):
     for name in paper.BOOKS:
         book = paper.load_book(name)
         books[name] = paper.summarize_book(paper.read_trades(name), book.get("positions") or [], now_ms)
+        if name in PAUSED_BOOKS:
+            books[name]["paused"] = True
+            books[name]["paused_since"] = PAUSED_BOOKS[name]
     trend = books["trend4h"]
     return {
         "type": "trend4h_weekly",
@@ -431,10 +437,15 @@ def run(now=None):
             paper.log(f"trapped_shorts1h: fallo, el libro no se ha sustituido: {exc}")
             lines.append("- trapped_shorts1h: fallo, libro sin cambios.")
 
-    ev, mutated, line = guard_book(
-        "c1_maker",
-        lambda: c1_maker.run(assets, now_ms, fetch_book=c1_maker.fetch_l2),
-    )
+    if "c1_maker" in PAUSED_BOOKS:
+        line = f"c1_maker: pausado desde {PAUSED_BOOKS['c1_maker']} (historial conservado)"
+        paper.log(line)
+        ev, mutated = [], False
+    else:
+        ev, mutated, line = guard_book(
+            "c1_maker",
+            lambda: c1_maker.run(assets, now_ms, fetch_book=c1_maker.fetch_l2),
+        )
     events.extend(ev)
     changed = changed or mutated
     lines.append(f"- {line}")
