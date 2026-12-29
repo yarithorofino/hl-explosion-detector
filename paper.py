@@ -326,17 +326,24 @@ def _row_base(status, coin, side):
 
 
 def simulate(series, signal_fn, book, cfg, *, process_from, latest_closed,
-             forming_t, forming_opens, marks, universe, funding):
+             forming_t, forming_opens, marks, universe, funding,
+             allow_entries=True):
     """Walk closed candles and return the next book plus csv rows and alerts.
 
     Fills that belong to the still-forming candle use its open, or the mark
     when the open is not in the snapshot yet. Pending orders are returned so
     a later run can fill them. `funding[coin]` is a list of (ts, rate) or
     None when the history could not be read.
+
+    `allow_entries=False` is the pause path: stops, trails, reverse exits,
+    time exits and pending exits still run. New entries, reverse re-entries
+    and leftover pending entries do not open a position.
     """
     positions = {p["coin"]: copy.deepcopy(p) for p in (book.get("positions") or [])}
     pending_entries = {p["coin"]: copy.deepcopy(p) for p in (book.get("pending_entries") or [])}
     pending_exits = {p["coin"]: copy.deepcopy(p) for p in (book.get("pending_exits") or [])}
+    if not allow_entries:
+        pending_entries = {}
     rows = []
     events = []
     order = {coin: i for i, coin in enumerate(universe)}
@@ -518,6 +525,9 @@ def simulate(series, signal_fn, book, cfg, *, process_from, latest_closed,
                 close_pos(pos, px, t, "time", t)
 
     def fill_entries(t):
+        if not allow_entries:
+            pending_entries.clear()
+            return
         ready = []
         for coin, spec in list(pending_entries.items()):
             if spec.get("fill_t") != t:
@@ -596,11 +606,12 @@ def simulate(series, signal_fn, book, cfg, *, process_from, latest_closed,
                     if sig and sig["side"] != pos["side"]:
                         nxt = t + interval
                         pending_exits[coin] = {"coin": coin, "fill_t": nxt, "reason": "reverse"}
-                        pending_entries[coin] = _spec_from_signal(coin, bar, sig, nxt, True)
+                        if allow_entries:
+                            pending_entries[coin] = _spec_from_signal(coin, bar, sig, nxt, True)
                         sig = None
                     else:
                         sig = None
-            if pos is None and sig and coin not in pending_entries:
+            if allow_entries and pos is None and sig and coin not in pending_entries:
                 nxt = t + interval
                 pending_entries[coin] = _spec_from_signal(coin, bar, sig, nxt, stopped)
 

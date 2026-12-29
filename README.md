@@ -231,6 +231,8 @@ Un disparo manual con **test** manda, además, un solo POST `test: true` y `pape
 
 ### trend4h
 
+**Pausado desde 2026-12-29.** Figura en `PAUSED_BOOKS` de `paper_run.py`. No abre posiciones nuevas ni envía avisos de entrada. Las posiciones que ya estaban abiertas se siguen gestionando hasta su salida normal (stop, cruce contrario o plazo); esas salidas sí se anotan y se avisan. El historial de `data/trend4h/` se conserva. El resumen semanal indica `paused: true` y `paused_since`. Para reactivar las entradas, quitar `trend4h` de `PAUSED_BOOKS`.
+
 Universo fijo del dex principal: AAVE, ADA, ASTER, AVAX, BNB, BTC, CRV, DOGE, ENA, ETH, FARTCOIN, HYPE, LAUNCHCOIN, LINK, LIT, MKR, PAXG, PUMP, SOL, SUI, TAO, XPL, XRP, ZEC, kPEPE. Si una moneda no está en `metaAndAssetCtxs` o está delistada, se anota en el registro y se salta.
 
 En velas de 4h ya cerradas: EMA100 y EMA200 del cierre (hacen falta al menos 600 velas) y ATR(14) de Wilder. Si la EMA100 cruza por encima de la EMA200, largo; si cruza por debajo, corto. La entrada de papel es la apertura de la vela de 4h siguiente. Si esa apertura todavía no está en la respuesta, se usa la marca del momento. El stop inicial es la entrada menos (o más, en corto) 3 ATR de la vela de la señal. No hay take profit.
@@ -238,6 +240,8 @@ En velas de 4h ya cerradas: EMA100 y EMA200 del cierre (hacen falta al menos 600
 Se sale si el máximo o el mínimo de una vela de 4h toca el stop (si la vela abre ya al otro lado, el fill es la apertura), si hay un cruce contrario (la salida y la entrada opuesta son la apertura siguiente: se da la vuelta) o al cumplir 180 velas (30 días). Como máximo 10 posiciones, una por moneda. Lo que no cabe se anota `skipped_cap` y no se envía.
 
 ### squeeze4h
+
+**Pausado desde 2026-12-29.** Figura en `PAUSED_BOOKS` de `paper_run.py`. No abre posiciones nuevas ni envía avisos de entrada. Las posiciones que ya estaban abiertas se siguen gestionando hasta su salida normal (stop, trailing o plazo); esas salidas sí se anotan y se avisan. El historial de `data/squeeze4h/` se conserva. El resumen semanal indica `paused: true` y `paused_since`. Para reactivar las entradas, quitar `squeeze4h` de `PAUSED_BOOKS`.
 
 Solo largos. Universo: perps del dex principal con volumen de 24h de al menos 5 millones de dólares. HIP-3 no entra. Se mira cuando cierra una vela de 4h.
 
@@ -295,7 +299,7 @@ Una entrada lleva `type` `trend4h_entry`, `squeeze4h_entry` o `trapped_shorts1h_
 
 c1_maker avisa al dejar el límite (`c1_maker_order`), al fill (`c1_maker_fill`) y al salir (`c1_maker_exit`). La salida lleva `exit_reason` `tp`, `sl`, `time` o `expired-unfilled`. El cuerpo lleva `book: "c1_maker"`, `variant: "A"`, `paper: true`, la moneda, `side: "short"`, el límite, la entrada (null hasta el fill), `sl`, `tp`, el R cuando ya se conoce, `up48`, `dd24`, `ret1h` y `ta_extreme`. `skipped_cap` no se envía. En `expired-unfilled` el R es el del contrafactual taker si esa salida ya ha ocurrido dentro de las tres velas; si sigue abierto, el R queda en el CSV cuando cierra y el POST de la caducidad lleva `r` null.
 
-El resumen semanal lleva `type` `trend4h_weekly`. Sale en la primera pasada a partir del lunes a las 08:00 UTC, una vez por semana ISO. Si esa hora no corre (el cron horario puede caer en 07:29 o en 09:21) o el POST no responde 2xx, se reintenta en la siguiente pasada. Un fallo de este POST no toca los libros. Arriba van las cifras de trend4h (posiciones abiertas, cierres, R acumulada, acierto). `books` repite eso para los cuatro libros, con el recuento de la última semana. En c1_maker ese recuento usa los cierres con fill (`status: closed`), funding incluido. Los límites sin fill están en el CSV. Mientras c1_maker esté pausado, su bloque incluye `paused: true` y `paused_since`.
+El resumen semanal lleva `type` `trend4h_weekly`. Sale en la primera pasada a partir del lunes a las 08:00 UTC, una vez por semana ISO. Si esa hora no corre (el cron horario puede caer en 07:29 o en 09:21) o el POST no responde 2xx, se reintenta en la siguiente pasada. Un fallo de este POST no toca los libros. Arriba van las cifras de trend4h (posiciones abiertas, cierres, R acumulada, acierto). `books` repite eso para los cuatro libros, con el recuento de la última semana. En c1_maker ese recuento usa los cierres con fill (`status: closed`), funding incluido. Los límites sin fill están en el CSV. Mientras un libro esté en `PAUSED_BOOKS`, su bloque incluye `paused: true` y `paused_since`.
 
 ### Dónde queda el papel
 

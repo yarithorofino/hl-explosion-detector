@@ -25,9 +25,15 @@ import trend4h
 # in detector-state; an open position (if any) is still managed to its exit.
 # trapped_shorts1h: retired 2026-11-30 (no OI history to validate it; 0 trades in 2 weeks).
 RETIRED_BOOKS = {"trapped_shorts1h"}
-# PAUSED 2026-12-29: c1_maker no longer runs. Its data stays untouched.
-# Remove it from PAUSED_BOOKS to resume (the engine catches up paused bars).
-PAUSED_BOOKS = {"c1_maker": "2026-12-29"}
+# PAUSED 2026-12-29: listed books open no new positions. Their data stays.
+# c1_maker is skipped entirely (no open position). trend4h and squeeze4h
+# still manage open positions through their normal exits.
+# Remove a name from PAUSED_BOOKS to resume it.
+PAUSED_BOOKS = {
+    "c1_maker": "2026-12-29",
+    "trend4h": "2026-12-29",
+    "squeeze4h": "2026-12-29",
+}
 
 
 def env_flag(name):
@@ -132,6 +138,7 @@ def run_book(strategy, cfg, series, signal_fn, universe, forming_opens, now_ms, 
         series, signal_fn, book, cfg,
         process_from=process_from, latest_closed=latest, forming_t=forming_t,
         forming_opens=forming_opens, marks=marks, universe=universe, funding=funding,
+        allow_entries=strategy not in PAUSED_BOOKS,
     )
     book["positions"] = result["positions"]
     book["pending_entries"] = result["pending_entries"]
@@ -146,6 +153,11 @@ def run_book(strategy, cfg, series, signal_fn, universe, forming_opens, now_ms, 
         if row["status"] == "skipped_cap":
             paper.log(f"{strategy} skipped_cap {row['coin']} {row['side']} entrada={row['entry']}")
     line = _line(strategy, result, latest)
+    if strategy in PAUSED_BOOKS:
+        line = (
+            f"{strategy}: pausado desde {PAUSED_BOOKS[strategy]} "
+            f"(sin nuevas entradas; salidas activas). {line}"
+        )
     paper.log(line)
     return result["events"], True, line
 
@@ -401,10 +413,19 @@ def run(now=None):
             changed = changed or mutated
             lines.append(f"- {line}")
     else:
-        paper.log("trend4h: al dia")
-        paper.log("squeeze4h: al dia")
-        lines.append("- trend4h: al día.")
-        lines.append("- squeeze4h: al día.")
+        for name in ("trend4h", "squeeze4h"):
+            if name in PAUSED_BOOKS:
+                paper.log(
+                    f"{name}: pausado desde {PAUSED_BOOKS[name]} "
+                    "(sin nuevas entradas; salidas activas); al dia"
+                )
+                lines.append(
+                    f"- {name}: pausado desde {PAUSED_BOOKS[name]} "
+                    "(sin nuevas entradas; salidas activas); al día."
+                )
+            else:
+                paper.log(f"{name}: al dia")
+                lines.append(f"- {name}: al día.")
 
     expected_1h = paper.latest_closed_open(now_ms, paper.HOUR_MS)
     trapped_book = paper.load_book("trapped_shorts1h")
