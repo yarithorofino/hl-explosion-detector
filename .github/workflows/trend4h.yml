@@ -1,4 +1,5 @@
 # Paper de trend4h, squeeze4h, trapped_shorts1h y c1_maker.
+# PAUSED 2026-12-29: c1_maker is skipped in paper_run.py; this shared workflow remains active.
 # La misma pasada acumula libro de órdenes, listados y un proxy de liquidaciones.
 # No envía órdenes. El cron solo corre con este fichero en la rama por defecto.
 # Los secrets se pasan por el entorno del paso y no se imprimen.

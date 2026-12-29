@@ -255,6 +255,8 @@ Stop inicial: entrada − 2 ATR(14). Trailing: máximo desde la entrada menos 4 
 
 ### c1_maker
 
+**Pausado desde 2026-12-29.** La pasada compartida de `paper_run.py` no ejecuta este libro, según `PAUSED_BOOKS`. Sus ficheros `data/c1_maker/` se siguen restaurando y guardando sin cambios, y el resumen semanal conserva sus estadísticas e indica `paused: true` y `paused_since`. Para reactivarlo, quitar `c1_maker` de `PAUSED_BOOKS`; el motor recupera las velas disponibles del periodo pausado.
+
 Solo cortos, en papel. Universo: todos los perpetuos del dex principal que devuelve `perps_all`. No hay filtro de liquidez y no entra HIP-3. Cada hora, sobre velas de 1h ya cerradas. El volumen de 24h y la profundidad del libro se guardan como referencia; no deciden la señal. El libro en directo es la variante **A**. B y C usan el mismo motor con otros parámetros y salen en el repaso.
 
 Una vela señala solo si las 48 horas de cierres que terminan en ella, y las 24 horas de máximos que terminan en ella, van seguidas. Si falta una hora, esa ventana no cuenta.
@@ -293,7 +295,7 @@ Una entrada lleva `type` `trend4h_entry`, `squeeze4h_entry` o `trapped_shorts1h_
 
 c1_maker avisa al dejar el límite (`c1_maker_order`), al fill (`c1_maker_fill`) y al salir (`c1_maker_exit`). La salida lleva `exit_reason` `tp`, `sl`, `time` o `expired-unfilled`. El cuerpo lleva `book: "c1_maker"`, `variant: "A"`, `paper: true`, la moneda, `side: "short"`, el límite, la entrada (null hasta el fill), `sl`, `tp`, el R cuando ya se conoce, `up48`, `dd24`, `ret1h` y `ta_extreme`. `skipped_cap` no se envía. En `expired-unfilled` el R es el del contrafactual taker si esa salida ya ha ocurrido dentro de las tres velas; si sigue abierto, el R queda en el CSV cuando cierra y el POST de la caducidad lleva `r` null.
 
-El resumen semanal lleva `type` `trend4h_weekly`. Sale en la primera pasada a partir del lunes a las 08:00 UTC, una vez por semana ISO. Si esa hora no corre (el cron horario puede caer en 07:29 o en 09:21) o el POST no responde 2xx, se reintenta en la siguiente pasada. Un fallo de este POST no toca los libros. Arriba van las cifras de trend4h (posiciones abiertas, cierres, R acumulada, acierto). `books` repite eso para los cuatro libros, con el recuento de la última semana. En c1_maker ese recuento usa los cierres con fill (`status: closed`), funding incluido. Los límites sin fill están en el CSV.
+El resumen semanal lleva `type` `trend4h_weekly`. Sale en la primera pasada a partir del lunes a las 08:00 UTC, una vez por semana ISO. Si esa hora no corre (el cron horario puede caer en 07:29 o en 09:21) o el POST no responde 2xx, se reintenta en la siguiente pasada. Un fallo de este POST no toca los libros. Arriba van las cifras de trend4h (posiciones abiertas, cierres, R acumulada, acierto). `books` repite eso para los cuatro libros, con el recuento de la última semana. En c1_maker ese recuento usa los cierres con fill (`status: closed`), funding incluido. Los límites sin fill están en el CSV. Mientras c1_maker esté pausado, su bloque incluye `paused: true` y `paused_since`.
 
 ### Dónde queda el papel
 

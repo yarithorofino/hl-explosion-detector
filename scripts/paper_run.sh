@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # One paper pass: trend4h, squeeze4h, trapped_shorts1h and c1_maker.
+# PAUSED 2026-12-29: c1_maker is skipped in paper_run.py; other books continue.
 # Secrets stay in the environment and are never printed.
 set -euo pipefail
 
