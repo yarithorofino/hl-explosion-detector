@@ -231,7 +231,7 @@ Un disparo manual con **test** manda, además, un solo POST `test: true` y `pape
 
 ### trend4h
 
-**Pausado desde 2026-12-29.** Figura en `PAUSED_BOOKS` de `paper_run.py`. No abre posiciones nuevas ni envía avisos de entrada. Las posiciones que ya estaban abiertas se siguen gestionando hasta su salida normal (stop, cruce contrario o plazo); esas salidas sí se anotan y se avisan. El historial de `data/trend4h/` se conserva. El resumen semanal indica `paused: true` y `paused_since`. Para reactivar las entradas, quitar `trend4h` de `PAUSED_BOOKS`.
+**Reactivado el 2026-12-30, solo en papel.** Ya no figura en `PAUSED_BOOKS` de `paper_run.py`. Vuelve a abrir posiciones nuevas y a enviar avisos de entrada. El historial de `data/trend4h/` se conserva. El resumen semanal no marca este libro como pausado. Sigue sin enviar órdenes reales.
 
 Universo fijo del dex principal: AAVE, ADA, ASTER, AVAX, BNB, BTC, CRV, DOGE, ENA, ETH, FARTCOIN, HYPE, LAUNCHCOIN, LINK, LIT, MKR, PAXG, PUMP, SOL, SUI, TAO, XPL, XRP, ZEC, kPEPE. Si una moneda no está en `metaAndAssetCtxs` o está delistada, se anota en el registro y se salta.
 

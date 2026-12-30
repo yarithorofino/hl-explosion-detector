@@ -74,6 +74,8 @@ class C1MakerPauseTests(unittest.TestCase):
 
     def test_paused_run_skips_only_c1_and_preserves_history(self):
         self.assertEqual(paper_run.PAUSED_BOOKS["c1_maker"], "2026-12-29")
+        self.assertEqual(paper_run.PAUSED_BOOKS["squeeze4h"], "2026-12-29")
+        self.assertNotIn("trend4h", paper_run.PAUSED_BOOKS)
         self.assertEqual(paper_run.RETIRED_BOOKS, {"trapped_shorts1h"})
         with mock.patch.object(c1_maker, "run", side_effect=AssertionError("c1_maker ran")) as engine:
             self.assertEqual(paper_run.main(), 0)
@@ -107,6 +109,8 @@ class C1MakerPauseTests(unittest.TestCase):
             self.assertEqual(books[name]["paused_since"], paper_run.PAUSED_BOOKS[name])
         self.assertNotIn("paused", books["trapped_shorts1h"])
         self.assertNotIn("paused_since", books["trapped_shorts1h"])
+        self.assertNotIn("paused", books["trend4h"])
+        self.assertNotIn("paused_since", books["trend4h"])
         self.assertEqual(self.snapshot(), self.before)
         self.assertEqual(paper.load_runner()["last_weekly_sent"], paper.iso_week_id(self.now))
         self.assertFalse(paper_run.send_weekly(self.now, self.now_ms, []))

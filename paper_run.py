@@ -26,12 +26,12 @@ import trend4h
 # trapped_shorts1h: retired 2026-11-30 (no OI history to validate it; 0 trades in 2 weeks).
 RETIRED_BOOKS = {"trapped_shorts1h"}
 # PAUSED 2026-12-29: listed books open no new positions. Their data stays.
-# c1_maker is skipped entirely (no open position). trend4h and squeeze4h
-# still manage open positions through their normal exits.
+# c1_maker is skipped entirely (no open position). squeeze4h still manages
+# open positions through its normal exits.
+# trend4h reactivated 2026-12-30, paper only: it opens new entries again.
 # Remove a name from PAUSED_BOOKS to resume it.
 PAUSED_BOOKS = {
     "c1_maker": "2026-12-29",
-    "trend4h": "2026-12-29",
     "squeeze4h": "2026-12-29",
 }
 
