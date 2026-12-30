@@ -1,4 +1,4 @@
-"""trend4h and squeeze4h pause: no new entries, exits still run. No network."""
+"""squeeze4h stays paused; trend4h reactivated 2026-12-30. No network."""
 import csv
 import os
 import tempfile
@@ -179,29 +179,29 @@ class PauseRunBookTests(unittest.TestCase):
     def test_paused_books_are_listed(self):
         self.assertEqual(paper_run.PAUSED_BOOKS, {
             "c1_maker": "2026-12-29",
-            "trend4h": "2026-12-29",
             "squeeze4h": "2026-12-29",
         })
+        self.assertNotIn("trend4h", paper_run.PAUSED_BOOKS)
         self.assertEqual(paper_run.RETIRED_BOOKS, {"trapped_shorts1h"})
 
-    def test_paused_run_book_blocks_new_entries(self):
-        before = self._save_history("trend4h", [
-            {"status": "closed", "coin": "BTC", "exit_time": "2026-12-20T00:00:00Z", "r": "1.0"},
+    def test_paused_run_book_blocks_new_squeeze_entries(self):
+        before = self._save_history("squeeze4h", [
+            {"status": "closed", "coin": "UNI", "exit_time": "2026-12-20T00:00:00Z", "r": "1.0"},
         ])
-        book = paper.load_book("trend4h")
+        book = paper.load_book("squeeze4h")
         book["last_processed_open_ms"] = self.latest - STEP
-        paper.save_book("trend4h", book)
+        paper.save_book("squeeze4h", book)
         candle = _candle(self.latest, 100, 110, 99, 108)
         events, mutated, line = paper_run.run_book(
-            "trend4h", _cfg(), _series("AAA", candle),
+            "squeeze4h", squeeze4h.CFG, _series("VVV", candle),
             lambda coin, i: {"side": "long", "atr": 2.0},
-            ["AAA"], {"AAA": 105.0}, self.now_ms, {"AAA": 105.0},
+            ["VVV"], {"VVV": 105.0}, self.now_ms, {"VVV": 105.0},
         )
         self.assertTrue(mutated)
         self.assertEqual(events, [])
-        self.assertEqual(paper.load_book("trend4h")["positions"], [])
+        self.assertEqual(paper.load_book("squeeze4h")["positions"], [])
         self.assertIn("pausado desde 2026-12-29", line)
-        after = (self.root / "data" / "trend4h" / "trades.csv").read_bytes()
+        after = (self.root / "data" / "squeeze4h" / "trades.csv").read_bytes()
         self.assertEqual(after, before)
 
     def test_paused_run_book_still_closes_an_open_squeeze_long(self):
@@ -230,7 +230,7 @@ class PauseRunBookTests(unittest.TestCase):
         self.assertEqual(rows[-1]["coin"], "VVV")
         self.assertEqual(rows[-1]["status"], "closed")
 
-    def test_paused_run_book_still_closes_an_open_trend_short(self):
+    def test_reactivated_trend_run_book_still_closes_an_open_short(self):
         self._save_history("trend4h", [
             {"status": "closed", "coin": "ETH", "exit_time": "2026-12-20T00:00:00Z", "r": "0.2"},
         ])
@@ -244,35 +244,60 @@ class PauseRunBookTests(unittest.TestCase):
         }]
         paper.save_book("trend4h", book)
         candle = _candle(self.latest, 100, 120, 99, 115)
-        events, mutated, _line = paper_run.run_book(
+        events, mutated, line = paper_run.run_book(
             "trend4h", _cfg(), _series("BTC", candle),
-            lambda coin, i: {"side": "short", "atr": 2.0},
+            lambda coin, i: None,
             ["BTC"], {}, self.now_ms, {"BTC": 115.0},
         )
         self.assertTrue(mutated)
         self.assertEqual(paper.load_book("trend4h")["positions"], [])
         self.assertEqual(events[0]["type"], "trend4h_exit")
         self.assertEqual(events[0]["exit_reason"], "stop")
+        self.assertNotIn("pausado", line)
         with (self.root / "data" / "trend4h" / "trades.csv").open() as fh:
             rows = list(csv.DictReader(fh))
         self.assertEqual(rows[0]["coin"], "ETH")
         self.assertEqual(rows[-1]["coin"], "BTC")
 
-    def test_unpaused_run_book_still_enters(self):
-        paper.save_book("trend4h", paper.empty_book("trend4h"))
+    def test_reactivated_trend_run_book_opens_new_entries(self):
+        before = self._save_history("trend4h", [
+            {"status": "closed", "coin": "BTC", "exit_time": "2026-12-20T00:00:00Z", "r": "1.0"},
+        ])
         book = paper.load_book("trend4h")
         book["last_processed_open_ms"] = self.latest - STEP
         paper.save_book("trend4h", book)
         candle = _candle(self.latest, 100, 110, 99, 108)
-        with mock.patch.object(paper_run, "PAUSED_BOOKS", {"c1_maker": "2026-12-29"}):
-            events, _mutated, line = paper_run.run_book(
-                "trend4h", _cfg(), _series("AAA", candle),
-                lambda coin, i: {"side": "long", "atr": 2.0},
-                ["AAA"], {"AAA": 105.0}, self.now_ms, {"AAA": 105.0},
-            )
+        events, mutated, line = paper_run.run_book(
+            "trend4h", _cfg(), _series("AAA", candle),
+            lambda coin, i: {"side": "long", "atr": 2.0},
+            ["AAA"], {"AAA": 105.0}, self.now_ms, {"AAA": 105.0},
+        )
+        self.assertTrue(mutated)
         self.assertEqual(len(paper.load_book("trend4h")["positions"]), 1)
         self.assertEqual(events[0]["type"], "trend4h_entry")
         self.assertNotIn("pausado", line)
+        after = (self.root / "data" / "trend4h" / "trades.csv").read_bytes()
+        self.assertEqual(after, before)
+
+    def test_reactivated_trend_reverse_exits_and_reenters(self):
+        paper.save_book("trend4h", paper.empty_book("trend4h"))
+        book = paper.load_book("trend4h")
+        book["last_processed_open_ms"] = self.latest - STEP
+        book["positions"] = [_long("AAA", stop=50.0, entry_t=self.latest - STEP)]
+        paper.save_book("trend4h", book)
+        candle = _candle(self.latest, 100, 110, 99, 108)
+        events, mutated, _line = paper_run.run_book(
+            "trend4h", _cfg(), _series("AAA", candle),
+            lambda coin, i: {"side": "short", "atr": 2.0},
+            ["AAA"], {"AAA": 105.0}, self.now_ms, {"AAA": 105.0},
+        )
+        self.assertTrue(mutated)
+        kinds = [event["type"] for event in events]
+        self.assertEqual(kinds, ["trend4h_exit", "trend4h_entry"])
+        self.assertEqual(events[0]["exit_reason"], "reverse")
+        positions = paper.load_book("trend4h")["positions"]
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]["side"], "short")
 
 
 class PauseWeeklyAndWorkflowTests(unittest.TestCase):
@@ -306,10 +331,12 @@ class PauseWeeklyAndWorkflowTests(unittest.TestCase):
             p.name: p.read_bytes() for p in (self.root / "data" / "squeeze4h").iterdir()
         }
 
-    def test_weekly_marks_trend_and_squeeze_paused_and_keeps_history(self):
+    def test_weekly_keeps_trend_history_and_marks_remaining_paused_books(self):
         payload = paper_run._weekly_payload(self.now_ms)
         books = payload["books"]
-        for name in ("trend4h", "squeeze4h", "c1_maker"):
+        self.assertNotIn("paused", books["trend4h"])
+        self.assertNotIn("paused_since", books["trend4h"])
+        for name in ("squeeze4h", "c1_maker"):
             self.assertTrue(books[name]["paused"])
             self.assertEqual(books[name]["paused_since"], "2026-12-29")
         self.assertEqual(books["trend4h"]["closed_trades"], 1)
@@ -326,7 +353,7 @@ class PauseWeeklyAndWorkflowTests(unittest.TestCase):
             self.squeeze_before,
         )
 
-    def test_weekly_run_sends_paused_flags(self):
+    def test_weekly_run_sends_paused_flags_except_trend4h(self):
         summary = self.root / "summary.md"
         self.stack.enter_context(mock.patch.dict(
             os.environ, {"GITHUB_STEP_SUMMARY": str(summary), "TREND4H_TEST": "false"}))
@@ -353,7 +380,11 @@ class PauseWeeklyAndWorkflowTests(unittest.TestCase):
         weekly = [item for call in webhook.call_args_list
                   for item in call.args[0] if item.get("type") == "trend4h_weekly"]
         self.assertEqual(len(weekly), 1)
-        for name in ("trend4h", "squeeze4h", "c1_maker"):
+        self.assertNotIn("paused", weekly[0]["books"]["trend4h"])
+        self.assertNotIn("paused_since", weekly[0]["books"]["trend4h"])
+        self.assertEqual(weekly[0]["books"]["trend4h"]["closed_trades"], 1)
+        self.assertEqual(weekly[0]["books"]["trend4h"]["cumulative_r"], 1.5)
+        for name in ("squeeze4h", "c1_maker"):
             self.assertTrue(weekly[0]["books"][name]["paused"])
         sent = [item for call in webhook.call_args_list for item in call.args[0]]
         self.assertFalse(any(str(item.get("type", "")).endswith("_entry") for item in sent))
@@ -363,12 +394,15 @@ class PauseWeeklyAndWorkflowTests(unittest.TestCase):
         restore = (root / "scripts" / "restore_state.sh").read_text(encoding="utf-8")
         save = (root / "scripts" / "save_state.sh").read_text(encoding="utf-8")
         workflow = (root / ".github" / "workflows" / "trend4h.yml").read_text(encoding="utf-8")
+        script = (root / "scripts" / "paper_run.sh").read_text(encoding="utf-8")
         for name in ("trend4h", "squeeze4h"):
             self.assertIn(f"data/{name}/open.json", restore)
             self.assertIn(f"data/{name}/trades.csv", restore)
             self.assertIn(name, save)
         self.assertIn("cron:", workflow)
         self.assertNotIn("if: false", workflow)
+        self.assertIn("trend4h reactivated 2026-12-30, paper only", workflow)
+        self.assertIn("trend4h reactivated 2026-12-30, paper only", script)
         detector = (root / ".github" / "workflows" / "explosion-detector.yml").read_text(
             encoding="utf-8")
         self.assertIn("Detector de explosiones", detector)
