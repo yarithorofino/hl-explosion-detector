@@ -36,7 +36,7 @@ TRADE_FIELDS = (
 MARKET_FIELDS = (
     "ts", "dex", "coin", "mark", "oi", "oi_usd", "funding", "premium", "dayNtlVlm",
 )
-BOOKS = ("trend4h", "squeeze4h", "trapped_shorts1h", "c1_maker")
+BOOKS = ("trend4h", "squeeze4h", "trapped_shorts1h", "c1_maker", "bb_upper_short", "bb_delta_majors", "bb_delta_pool", "bb_delta_adx_memes")
 # c1_maker risks 0.25% of 1,000 USDC and pays maker/taker fees of its own.
 # fee_per_side here is the maker entry fee; the book stores the taker fee too.
 BOOK_PARAMS = {

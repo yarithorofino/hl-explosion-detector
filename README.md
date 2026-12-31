@@ -499,3 +499,33 @@ El registro muestra el HTTP y la respuesta, con el código tapado. En el log del
 Si WunderTrading entero no responde, el cierre del vigilante tampoco sale: los dos usan el mismo webhook. Por eso el margen de la posición conviene que sea aislado, con el apalancamiento ya limitado, y no el margen cruzado de una cuenta grande. El vigilante avisa, no liquida por su cuenta.
 
 Para parar el vigilante: en Actions, cancela el turno que esté corriendo y desactiva el workflow **Vigilante SL seg_v1** (o no lo dejes en `main`). El cron de 30 minutos y el encadenado volverían a arrancarlo mientras el fichero siga en `main` y el workflow esté activo. Pausar el piloto con `SEG_PAUSED` no para el vigilante: si hay una posición abierta, el stop se sigue vigilando. `SEG_DRY_RUN=true` deja los cierres en ensayo.
+
+## Libros de paper SILENCIOSOS: cortos en banda alta de Bollinger 4h
+
+Cuatro libros de paper, solo simulación. No mandan avisos por operación ni avisos de sentimiento;
+solo aparecen en el resumen semanal. No tocan el trading real (`SEG_DRY_RUN` sigue en `true`).
+Reglas congeladas: `docs/FROZEN_RULES.md` (sha256 `79c27552b9ffe337b04e1f25dba0e0494fc11cf62dc3b967d8a751f104aedf84`).
+
+| Libro | Regla | Pares | Stop | Objetivo | Salida por tiempo |
+|---|---|---|---|---|---|
+| `bb_delta_majors` (A) | vela 4h parcial toca banda alta (20, 2.5) + MACD/RSI 1h girando + delta Binance 15m | BTC ETH SOL BNB XRP ADA | 2.0 x ATR 4h | 3R | 768 velas de 15m (8 días) |
+| `bb_delta_adx_memes` (B) | igual que A + ADX(14) 4h parcial < 25 | 10 memes | 3.0 x ATR 4h | 2R | 768 velas de 15m |
+| `bb_delta_pool` (D) | igual que A | 30 pares | 3.0 x ATR 4h | 2R | 768 velas de 15m |
+| `bb_upper_short` (E) | vela 4h cerrada toca banda alta + confirmación 1h en 2 velas | 30 pares | 3.0 x ATR 4h | 2R | 192 velas de 1h |
+
+Cartera, igual en los cuatro: 10.000 USDC, riesgo fijo 25 USDC por operación (0,25 %), máximo 10 posiciones
+abiertas (la señal que llega con el libro lleno se descarta), nocional bruto máximo 5 x equity marcada,
+stop diario -4,5 % de la equity de inicio del día UTC (sin entradas nuevas el resto del día).
+Costes: 0,10 % por lado en majors/midcaps y 0,16 % en memes, más funding real de Hyperliquid.
+Señales con velas públicas de Binance USDT-M; entradas y salidas con precios de Hyperliquid, con el stop
+como distancia relativa del ATR de Binance. Si faltan datos de Binance se omiten las señales nuevas.
+
+Criterios de revisión (solo se registran en `portfolio.review` de cada `open.json` y en el log; no paran nada solos):
+revisión a las 40 operaciones cerradas y luego a 60, 80 y cada 20 más, con pausa propuesta si PF < 1,0;
+pausa propuesta si el drawdown marcado supera el 15 %; paso a real solo planteable con 80 o más operaciones,
+PF > 1,2 y sin pausas, y siempre por decisión explícita de Yarith.
+
+Desviaciones conocidas: el workflow corre cada hora, así que cada pasada reproduce en orden las velas de 15m
+cerradas desde la última; los precios son los mismos, solo el registro llega con retraso (hasta ~1 h).
+La equity marcada del stop diario incluye realizado, no realizado y costes, pero no el funding acumulado
+de las posiciones abiertas (sí se incluye al cerrarlas).

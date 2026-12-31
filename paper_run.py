@@ -13,6 +13,8 @@ import os
 import sys
 from datetime import datetime, timezone
 
+import bb_delta
+import bb_upper_short
 import c1_maker
 import detector
 import paper
@@ -470,6 +472,82 @@ def run(now=None):
     events.extend(ev)
     changed = changed or mutated
     lines.append(f"- {line}")
+
+    # bb_upper_short: SILENT paper book (shorts at the 4h upper Bollinger band, 1h
+    # confirmation). Runs on each new closed hour. It never returns events, so no
+    # per-trade webhook is posted; it is only listed in the weekly summary.
+    expected_1h_bb = paper.latest_closed_open(now_ms, paper.HOUR_MS)
+    if _needs("bb_upper_short", expected_1h_bb):
+        bb_book = paper.load_book("bb_upper_short")
+        bb_coins = set(c for c in bb_upper_short.UNIVERSE if c in listed)
+        bb_coins.update(p["coin"] for p in bb_book.get("positions") or [])
+        try:
+            closed_bb, forming_bb = _fetch_closed(
+                sorted(bb_coins), "1h", paper.HOUR_MS, bb_upper_short.FETCH_BARS_1H, now_ms,
+            )
+            bb_bn = {}
+            # No Hyperliquid candles at all: nothing to execute on, skip the Binance download.
+            for coin in sorted(bb_coins) if (closed_bb or forming_bb) else []:
+                cs = closed_bb.get(coin) or []
+                try:
+                    bb_bn[coin] = bb_delta.fetch_binance_15m(
+                        coin, now_ms - bb_upper_short.FETCH_BARS_1H * paper.HOUR_MS, now_ms, interval="1h",
+                    )
+                except Exception as exc:
+                    paper.log(f"bb_upper_short: Binance 1h {coin} no disponible ({exc}); señales nuevas omitidas")
+                    bb_bn[coin] = None
+            ev, mutated, line = bb_upper_short.run(
+                closed_bb, forming_bb, listed, delisted, now_ms, marks=_marks(assets), binance_1h=bb_bn,
+            )
+            # Silent: ev is always empty; never extend the webhook events with it.
+            changed = changed or mutated
+            lines.append(f"- {line}")
+        except Exception as exc:
+            paper.log(f"bb_upper_short: fallo, los otros libros no se tocan: {exc}")
+            lines.append("- bb_upper_short: fallo, libro sin cambios.")
+    else:
+        paper.log("bb_upper_short (silencioso): al dia")
+        lines.append("- bb_upper_short (silencioso): al día.")
+
+    # bb_delta_majors / bb_delta_pool: SILENT paper books (intrabar 4h upper BB +
+    # closed-1h MACD/RSI turn + Binance 15m volume delta). The workflow runs hourly;
+    # each pass replays every 15m step closed since the last processed one, in order
+    # and without lookahead. They never return events, so nothing is posted per trade;
+    # they are only listed in the weekly summary.
+    for bd_name in bb_delta.BOOKS:
+        bd_book = paper.load_book(bd_name)
+        bd_latest = now_ms - (now_ms % bb_delta.M15) - bb_delta.M15
+        bd_last = bd_book.get("last_processed_open_ms")
+        if bd_last is not None and int(bd_last) >= bd_latest:
+            paper.log(f"{bd_name} (silencioso): al dia")
+            lines.append(f"- {bd_name} (silencioso): al día.")
+            continue
+        try:
+            bd_coins = set(c for c in bb_delta.BOOKS[bd_name]["universe"] if c in listed)
+            bd_coins.update(p["coin"] for p in bd_book.get("positions") or [])
+            bd_closed, bd_forming = _fetch_closed(
+                sorted(bd_coins), "15m", bb_delta.M15, bb_delta.FETCH_BARS_15M, now_ms,
+            )
+            bd_bn = {}
+            for coin in sorted(bd_coins):
+                cs = bd_closed.get(coin) or []
+                if not cs:
+                    bd_bn[coin] = None
+                    continue
+                try:
+                    bd_bn[coin] = bb_delta.fetch_binance_15m(coin, min(c["t"] for c in cs), now_ms)
+                except Exception as exc:
+                    paper.log(f"{bd_name}: Binance 15m {coin} no disponible ({exc}); señales nuevas omitidas")
+                    bd_bn[coin] = None
+            ev, mutated, line = bb_delta.run(
+                bd_name, bd_closed, bd_forming, bd_bn, listed, delisted, now_ms, marks=_marks(assets),
+            )
+            # Silent: ev is always empty; never extend the webhook events with it.
+            changed = changed or mutated
+            lines.append(f"- {line}")
+        except Exception as exc:
+            paper.log(f"{bd_name}: fallo, los otros libros no se tocan: {exc}")
+            lines.append(f"- {bd_name}: fallo, libro sin cambios.")
 
     if events:
         status = paper.post_webhook(events)
