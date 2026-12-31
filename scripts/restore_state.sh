@@ -81,6 +81,8 @@ for rel in listing.stdout.splitlines():
         "data/trapped_shorts1h/trades.csv",
         "data/c1_maker/open.json",
         "data/c1_maker/trades.csv",
+        "data/bb_upper_short/open.json",
+        "data/bb_upper_short/trades.csv",
         "data/paper/runner.json",
         "data/listings_log.csv",
         "data/listings_snapshot.json",

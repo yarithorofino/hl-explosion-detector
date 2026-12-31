@@ -93,7 +93,7 @@ def check_book(name):
     if trades.exists():
         abort_if_secret(trades.read_text(encoding="utf-8", errors="replace"), f"{name} trades")
 
-for book_name in ("trend4h", "squeeze4h", "trapped_shorts1h", "c1_maker"):
+for book_name in ("trend4h", "squeeze4h", "trapped_shorts1h", "c1_maker", "bb_upper_short"):
     check_book(book_name)
 runner = Path("data/paper/runner.json")
 if runner.exists():
@@ -318,6 +318,7 @@ add_book trend4h
 add_book squeeze4h
 add_book trapped_shorts1h
 add_book c1_maker
+add_book bb_upper_short
 
 if [[ -s data/paper/runner.json ]]; then
   add_blob "data/paper/runner.json" "data/paper/runner.json"
@@ -361,6 +362,8 @@ No edites estos ficheros: el siguiente ciclo los sustituye.
   Libro de paper de trapped shorts 1h.
 - data/c1_maker/open.json y data/c1_maker/trades.csv
   Libro de paper del pump-fade corto con límite maker (c1_maker). No hay órdenes reales.
+- data/bb_upper_short/open.json y data/bb_upper_short/trades.csv
+  Libro de paper SILENCIOSO bb_upper_short (cortos en banda alta de Bollinger 4h con confirmación 1h). Sin avisos por operación.
 - data/paper/runner.json
   Semana ISO del último resumen semanal enviado (last_weekly_sent, p. ej. 2026-W47). Solo se escribe tras un POST 2xx.
 - data/market_log/AAAA-MM-DD.csv
@@ -411,6 +414,7 @@ while IFS= read -r f; do
     data/squeeze4h/open.json|data/squeeze4h/trades.csv) ;;
     data/trapped_shorts1h/open.json|data/trapped_shorts1h/trades.csv) ;;
     data/c1_maker/open.json|data/c1_maker/trades.csv) ;;
+    data/bb_upper_short/open.json|data/bb_upper_short/trades.csv) ;;
     data/paper/runner.json) ;;
     data/market_log/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv) ;;
     data/orderbook_log/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv) ;;
