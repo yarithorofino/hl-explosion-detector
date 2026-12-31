@@ -192,6 +192,8 @@ class DeltaSilenceTests(unittest.TestCase):
         block = src[src.index("# bb_delta_majors / bb_delta_pool: SILENT"):src.index("if events:")]
         self.assertNotIn("events.extend", block)
         self.assertNotIn("post_webhook", block)
+        self.assertIn("bb_delta.check_connectivity()", src)
+        self.assertNotIn("binance_1h=bb_bn", src)
 
     def test_modules_have_no_order_calls(self):
         src = (ROOT / "bb_delta.py").read_text(encoding="utf-8").lower()

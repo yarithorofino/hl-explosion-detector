@@ -349,6 +349,10 @@ def run(now=None):
     now_ms = int(now.timestamp() * 1000)
     paper.log("paper: inicio (sin ordenes, solo info publica)")
     try:
+        bb_delta.check_connectivity()
+    except Exception as exc:
+        paper.log(f"bb_paper conectividad: fallo ({exc})")
+    try:
         snap = perps_all.scan()
     except Exception as exc:
         paper.log(f"paper: no se pudo leer Hyperliquid: {exc}")
@@ -485,19 +489,9 @@ def run(now=None):
             closed_bb, forming_bb = _fetch_closed(
                 sorted(bb_coins), "1h", paper.HOUR_MS, bb_upper_short.FETCH_BARS_1H, now_ms,
             )
-            bb_bn = {}
-            # No Hyperliquid candles at all: nothing to execute on, skip the Binance download.
-            for coin in sorted(bb_coins) if (closed_bb or forming_bb) else []:
-                cs = closed_bb.get(coin) or []
-                try:
-                    bb_bn[coin] = bb_delta.fetch_binance_15m(
-                        coin, now_ms - bb_upper_short.FETCH_BARS_1H * paper.HOUR_MS, now_ms, interval="1h",
-                    )
-                except Exception as exc:
-                    paper.log(f"bb_upper_short: Binance 1h {coin} no disponible ({exc}); señales nuevas omitidas")
-                    bb_bn[coin] = None
+            # Frozen rules v2: Book E signals and fills on native Hyperliquid 1h candles.
             ev, mutated, line = bb_upper_short.run(
-                closed_bb, forming_bb, listed, delisted, now_ms, marks=_marks(assets), binance_1h=bb_bn,
+                closed_bb, forming_bb, listed, delisted, now_ms, marks=_marks(assets),
             )
             # Silent: ev is always empty; never extend the webhook events with it.
             changed = changed or mutated

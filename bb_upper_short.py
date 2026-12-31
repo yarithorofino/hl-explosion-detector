@@ -555,10 +555,10 @@ def step(series, book, *, process_from, latest_closed, forming_t=None, forming_o
 
 
 def run(closed_1h, forming_1h, listed, delisted, now_ms, marks=None, fetch_funding=None, binance_1h=None):
-    """binance_1h: dict coin -> Binance USDT-M 1h candles (signal candles, frozen rules).
+    """binance_1h: optional dict coin -> external 1h signal candles.
 
-    None keeps the legacy behaviour (signals on the candles passed in closed_1h), used by
-    the parity tests. When a dict is given, a coin missing from it opens no new signals.
+    None (frozen rules v2) uses the Hyperliquid candles passed in closed_1h for signals
+    and fills. When a dict is given, a coin missing from it opens no new signals.
     """
     """One paper pass for bb_upper_short. Returns (events=[], changed, log line).
 
