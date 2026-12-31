@@ -23,6 +23,7 @@ summary payload. Public info API only. No orders.
 """
 import math
 
+import bb_portfolio as bp
 import paper
 
 BOOK = "bb_upper_short"
@@ -46,7 +47,7 @@ RSI_PERIOD = 14
 RSI_SHORT_MIN = 65.0
 MACD_FAST, MACD_SLOW, MACD_SIG = 12, 26, 9
 MAX_HOLD_BARS = 192  # 48 4h bars = 8 days, as in the study (MAX_HOLD_4H["rr2"] * 4)
-MAX_POSITIONS = 30  # study had no cross-coin cap (max observed concurrency 20)
+MAX_POSITIONS = bp.MAX_POSITIONS  # frozen rules: max 10 open positions per book
 RISK_USD = paper.RISK_USD  # 0.25% of 10,000 USDC = 25 USDC
 # 1h candles fetched per coin: long warm-up so EMA/Wilder seeds match the study.
 FETCH_BARS_1H = 4500
@@ -239,6 +240,8 @@ def _macd_falling(hist, t):
 def short_signal(prep, s):
     """True plus context when closed 1h bar index s confirms a short. s is the 2nd confirming bar."""
     candles = prep["candles"]
+    if prep.get("no_signals"):
+        return None
     if s < 2 or s >= len(candles):
         return None
     # consecutive hours are required for s-2..s (a gap breaks the study's positional lookback)
@@ -309,10 +312,13 @@ def _close_row(pos, exit_px, exit_t, reason, funding_points, mark_exit=None):
     return row
 
 
-def _open(coin, px, fill_t, spec, mark=None):
+def _open(coin, px, fill_t, spec, mark=None, ref=None):
+    """Relative stop distance = SL_ATR * (signal-candle ATR) / reference price (frozen rules)."""
     atr = spec["atr"]
-    stop = px + SL_ATR * atr
-    tp = px - TP_R * SL_ATR * atr
+    base = ref if (ref and ref > 0) else px
+    rel = SL_ATR * atr / base
+    stop = px * (1.0 + rel)
+    tp = px * (1.0 - TP_R * rel)
     return {
         "coin": coin,
         "side": "short",
@@ -328,11 +334,19 @@ def _open(coin, px, fill_t, spec, mark=None):
         "mark_entry": mark,
         "hold_bars": 0,
         "last_checked_t": None,
+        "bn_ref": ref,
+        "rel_stop": rel,
     }
 
 
+def attach_exec(prep, hl_candles):
+    """Signal indicators come from Binance candles; execution prices from Hyperliquid."""
+    prep["exec"] = {c["t"]: c for c in hl_candles or []}
+    return prep
+
+
 def step(series, book, *, process_from, latest_closed, forming_t=None, forming_opens=None,
-         marks=None, universe=UNIVERSE, funding=None, allow_entries=True):
+         marks=None, universe=UNIVERSE, funding=None, allow_entries=True, ledger=None):
     """Advance the book over closed 1h bars process_from..latest_closed, then the forming open.
 
     Mirrors the study loop order on each bar b: time exit at open, entry at open from the
@@ -355,15 +369,65 @@ def step(series, book, *, process_from, latest_closed, forming_t=None, forming_o
         return funding.get(coin, [])
 
     def bar_at(coin, t):
+        """Execution candle: Hyperliquid when attached, else the signal candle."""
         prep = series.get(coin)
         if not prep:
             return None
+        ex = prep.get("exec")
+        if ex is not None:
+            return ex.get(t)
         i = prep["by_t"].get(t)
         return None if i is None else prep["candles"][i]
 
+    def ref_at(coin, b):
+        """Binance reference: open of the entry candle, else close of the signal candle."""
+        prep = series.get(coin)
+        if not prep or prep.get("exec") is None:
+            return None
+        i = prep["by_t"].get(b)
+        if i is not None and prep["candles"][i]["o"] > 0:
+            return prep["candles"][i]["o"]
+        j = prep["by_t"].get(b - HOUR_MS)
+        if j is not None:
+            return prep["candles"][j]["c"]
+        return None
+
     def close(coin, px, exit_t, reason):
         pos = positions.pop(coin)
-        rows.append(_close_row(pos, px, exit_t, reason, fund(coin), marks.get(coin)))
+        row = bp.fee_adjust_row(_close_row(pos, px, exit_t, reason, fund(coin), marks.get(coin)))
+        rows.append(row)
+        if ledger is not None:
+            ledger.on_close(row)
+
+    def skip(coin, b, px, sig, reason):
+        row = _row(reason, coin)
+        row.update({
+            "signal_time": paper.iso(sig.get("signal_t")),
+            "entry_time": paper.iso(b),
+            "entry": paper.csv_num(px),
+            "stop": paper.csv_num(px * (1.0 + SL_ATR * sig["atr"] / px)),
+            "atr": paper.csv_num(sig["atr"]),
+            "risk_usd": paper.csv_num(RISK_USD),
+            "exit_reason": reason,
+        })
+        rows.append(row)
+        if ledger is not None:
+            ledger.note_skip(reason)
+
+    def gate(coin, b, px, sig, ref):
+        """Build the position or record why it is skipped. Returns position or None."""
+        pos = _open(coin, px, b, sig, marks.get(coin), ref)
+        if pos["tp"] <= 0:
+            return None
+        if ledger is not None:
+            why = ledger.entry_block(list(positions.values()), pos["size"] * px)
+            if why:
+                skip(coin, b, px, sig, why)
+                return None
+        elif len(positions) >= MAX_POSITIONS:
+            skip(coin, b, px, sig, "skipped_cap")
+            return None
+        return pos
 
     def try_entry(coin, b, px, fill_t):
         """Signal on the closed bar before b (b-1) opens a short at px."""
@@ -378,31 +442,28 @@ def step(series, book, *, process_from, latest_closed, forming_t=None, forming_o
         sig = short_signal(prep, s)
         if not sig:
             return False
-        if len(positions) >= MAX_POSITIONS:
-            row = _row("skipped_cap", coin)
-            row.update({
-                "signal_time": paper.iso(sig["signal_t"]),
-                "entry_time": paper.iso(fill_t),
-                "entry": paper.csv_num(px),
-                "stop": paper.csv_num(px + SL_ATR * sig["atr"]),
-                "atr": paper.csv_num(sig["atr"]),
-                "risk_usd": paper.csv_num(RISK_USD),
-                "exit_reason": "skipped_cap",
-            })
-            rows.append(row)
+        ref = ref_at(coin, b)
+        if prep.get("exec") is not None and not ref:
+            return False  # Binance reference missing: skip the new signal
+        pos = gate(coin, fill_t, px, sig, ref)
+        if pos is None:
             return False
-        positions[coin] = _open(coin, px, fill_t, sig, marks.get(coin))
+        positions[coin] = pos
         return True
 
     def process_bar(b):
+        if ledger is not None:
+            ledger.start_bar(b)
         # exits and entries at the open, in universe order
         for coin in sorted(set(list(positions) + list(universe)), key=lambda c: order.get(c, 10 ** 9)):
             bar = bar_at(coin, b)
             pos = positions.get(coin)
             if pos is not None:
                 if bar is None:
-                    # missing candle: study closes on missing data at the bar open; use last close
                     prep = series.get(coin) or {}
+                    if prep.get("exec") is not None:
+                        continue  # Hyperliquid candle missing: keep managing on the next run
+                    # missing candle: study closes on missing data at the bar open; use last close
                     prev = [c for c in prep.get("candles") or [] if c["t"] < b]
                     if prev:
                         close(coin, prev[-1]["c"], b, "missing")
@@ -417,8 +478,12 @@ def step(series, book, *, process_from, latest_closed, forming_t=None, forming_o
             if pos is None and pend is not None and pend.get("fill_t") == b:
                 pending.pop(coin, None)
                 if allow_entries and bar is not None and coin in universe and coin not in positions:
-                    if len(positions) < MAX_POSITIONS:
-                        positions[coin] = _open(coin, bar["o"], b, pend, marks.get(coin))
+                    ref = ref_at(coin, b)
+                    prep = series.get(coin) or {}
+                    if not (prep.get("exec") is not None and not ref):
+                        pos = gate(coin, b, bar["o"], pend, ref)
+                        if pos is not None:
+                            positions[coin] = pos
             elif pos is None and bar is not None:
                 try_entry(coin, b, bar["o"], b)
         for coin in list(positions):
@@ -438,6 +503,13 @@ def step(series, book, *, process_from, latest_closed, forming_t=None, forming_o
             else:
                 pos["hold_bars"] = int(pos.get("hold_bars") or 0) + 1
                 pos["last_checked_t"] = b
+        if ledger is not None:
+            m = {}
+            for coin in positions:
+                bar = bar_at(coin, b)
+                if bar is not None:
+                    m[coin] = bar["c"]
+            ledger.mark_bar(b + HOUR_MS, list(positions.values()), m)
 
     if process_from is not None and latest_closed is not None and process_from <= latest_closed:
         t = int(process_from)
@@ -447,6 +519,8 @@ def step(series, book, *, process_from, latest_closed, forming_t=None, forming_o
 
     # Forming bar: entries at its open (time exits too). SL/TP waits for its close.
     if forming_t is not None and latest_closed is not None and forming_t == latest_closed + HOUR_MS:
+        if ledger is not None:
+            ledger.start_bar(forming_t)
         for coin in sorted(set(list(positions) + list(universe)), key=lambda c: order.get(c, 10 ** 9)):
             px = forming_opens.get(coin)
             pos = positions.get(coin)
@@ -480,7 +554,12 @@ def step(series, book, *, process_from, latest_closed, forming_t=None, forming_o
     }
 
 
-def run(closed_1h, forming_1h, listed, delisted, now_ms, marks=None, fetch_funding=None):
+def run(closed_1h, forming_1h, listed, delisted, now_ms, marks=None, fetch_funding=None, binance_1h=None):
+    """binance_1h: dict coin -> Binance USDT-M 1h candles (signal candles, frozen rules).
+
+    None keeps the legacy behaviour (signals on the candles passed in closed_1h), used by
+    the parity tests. When a dict is given, a coin missing from it opens no new signals.
+    """
     """One paper pass for bb_upper_short. Returns (events=[], changed, log line).
 
     closed_1h / forming_1h: dict coin -> closed 1h candles / forming 1h candle.
@@ -495,12 +574,29 @@ def run(closed_1h, forming_1h, listed, delisted, now_ms, marks=None, fetch_fundi
             paper.log(f"{BOOK}: {c} no listado o deslistado; se omite")
     needed = set(active) | {p["coin"] for p in book.get("positions") or []}
     series = {}
+    missing_bn = []
     for coin in sorted(needed):
         candles = closed_1h.get(coin)
-        if candles:
-            series[coin] = prepare(candles)
-        elif any(p["coin"] == coin for p in book.get("positions") or []):
-            paper.log(f"{BOOK}: {coin} sin velas; la posición abierta sigue en el libro")
+        if binance_1h is None:
+            if candles:
+                series[coin] = prepare(candles)
+            elif any(p["coin"] == coin for p in book.get("positions") or []):
+                paper.log(f"{BOOK}: {coin} sin velas; la posición abierta sigue en el libro")
+            continue
+        bn = [c for c in (binance_1h.get(coin) or []) if c["t"] + HOUR_MS <= now_ms]
+        if bn:
+            series[coin] = attach_exec(prepare(bn), candles)
+        else:
+            if coin in active:
+                missing_bn.append(coin)
+            if candles:
+                # manage open positions on Hyperliquid candles; no new signals without Binance
+                prep = prepare(candles)
+                prep["exec"] = {c["t"]: c for c in candles}
+                prep["no_signals"] = True
+                series[coin] = prep
+    if missing_bn:
+        paper.log(f"{BOOK}: sin datos Binance para {', '.join(missing_bn)}; sus señales nuevas se omiten")
     expected = paper.latest_closed_open(now_ms, HOUR_MS)
     latest = None
     if any(expected in prep["by_t"] for prep in series.values()):
@@ -542,11 +638,16 @@ def run(closed_1h, forming_1h, listed, delisted, now_ms, marks=None, fetch_fundi
     boundary = now_ms - (now_ms % HOUR_MS)
     forming_opens = {c: forming_1h[c]["o"] for c in needed if c in forming_1h and forming_1h[c] and forming_1h[c].get("o")}
     # universe for entries: active coins; open positions on inactive coins are still managed
+    ledger = bp.load_ledger(BOOK, book)
     result = step(
         series, book, process_from=process_from, latest_closed=latest, forming_t=boundary,
         forming_opens=forming_opens, marks=marks or {}, universe=active, funding=funding,
+        ledger=ledger,
     )
     book["positions"] = result["positions"]
+    book["portfolio"] = ledger.state()
+    if book["portfolio"]["review"]["flags"]:
+        paper.log(f"{BOOK}: criterios de revision marcados (solo registro): {book['portfolio']['review']['flags']}")
     book["pending_entries"] = result["pending_entries"]
     book["pending_exits"] = []
     if new_bars > 0 and latest is not None:
