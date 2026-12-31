@@ -376,6 +376,8 @@ class PauseWeeklyAndWorkflowTests(unittest.TestCase):
         self.stack.enter_context(mock.patch.object(paper, "spans_warmup", return_value=True))
         self.stack.enter_context(mock.patch.object(
             paper, "fetch_candles", side_effect=AssertionError("unexpected network access")))
+        self.stack.enter_context(mock.patch.object(
+            paper_run.bb_delta, "check_connectivity", return_value={}))
         self.assertTrue(paper_run.run(self.now))
         weekly = [item for call in webhook.call_args_list
                   for item in call.args[0] if item.get("type") == "trend4h_weekly"]

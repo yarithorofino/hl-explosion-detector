@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Portfolio limits and review criteria for the silent upper-BB short paper books.
 
-Frozen specification: docs/FROZEN_RULES.md
-sha256 79c27552b9ffe337b04e1f25dba0e0494fc11cf62dc3b967d8a751f104aedf84
+Frozen specification: docs/FROZEN_RULES_v2.md (supersedes v1 before trade #1)
+sha256 a1debd135bef85dc6c51a8edbaa8d09df2bf9b8c0f51b071ed17afa8dc503d51
 
 - Each book: 10,000 USDC, fixed risk 25 USDC per trade (0.25%), no compounding.
 - Max 10 open positions per book; a signal while full is skipped permanently.
@@ -19,7 +19,9 @@ from pathlib import Path
 
 import paper
 
-FROZEN_SHA256 = "79c27552b9ffe337b04e1f25dba0e0494fc11cf62dc3b967d8a751f104aedf84"
+FROZEN_RULES_VERSION = "v2"
+FROZEN_RULES_FILE = "docs/FROZEN_RULES_v2.md"
+FROZEN_SHA256 = "a1debd135bef85dc6c51a8edbaa8d09df2bf9b8c0f51b071ed17afa8dc503d51"
 START_EQUITY = 10_000.0
 RISK_USD = 25.0
 MAX_POSITIONS = 10
@@ -190,6 +192,8 @@ class Ledger:
 
     def state(self):
         return {
+            "frozen_rules_version": FROZEN_RULES_VERSION,
+            "frozen_rules_file": FROZEN_RULES_FILE,
             "frozen_rules_sha256": FROZEN_SHA256,
             "start_equity_usdc": START_EQUITY,
             "risk_usd": RISK_USD,

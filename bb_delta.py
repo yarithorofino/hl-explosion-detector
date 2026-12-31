@@ -30,6 +30,7 @@ SILENT: never returns webhook events, never posts, never calls any order webhook
 """
 import json
 import math
+import urllib.error
 import urllib.request
 
 import bb_portfolio as bp
@@ -45,7 +46,10 @@ MAX_HOLD_15M = 768
 DELTA_Z_MAX = -0.5
 Z_WIN = 96
 FETCH_BARS_15M = 4900  # HL candleSnapshot keeps the most recent ~5000 candles
-BINANCE_URL = "https://fapi.binance.com/fapi/v1/klines"
+BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
+BINANCE_LIMIT = 1000  # Binance Spot /api/v3/klines max limit per request
+HL_INFO_URL = getattr(paper, "HL_URL", "https://api.hyperliquid.xyz/info")
+UNSUPPORTED_SPOT_COINS = frozenset({"POPCAT", "FARTCOIN"})
 
 POOL = tuple(bu.UNIVERSE)
 MAJORS = ("BTC", "ETH", "SOL", "BNB", "XRP", "ADA")
@@ -66,9 +70,9 @@ BOOKS = {
         "universe": MEMES, "sl_atr": 3.0, "rr": 2.0, "max_positions": 10, "adx_max": ADX_MAX,
     },
 }
-BINANCE_SYMBOL = {c: c + "USDT" for c in POOL}
-BINANCE_SYMBOL.update({"kPEPE": "1000PEPEUSDT", "kBONK": "1000BONKUSDT",
-                       "kSHIB": "1000SHIBUSDT", "kFLOKI": "1000FLOKIUSDT"})
+BINANCE_SYMBOL = {c: c + "USDT" for c in POOL if c not in UNSUPPORTED_SPOT_COINS}
+BINANCE_SYMBOL.update({"kPEPE": "PEPEUSDT", "kBONK": "BONKUSDT",
+                       "kSHIB": "SHIBUSDT", "kFLOKI": "FLOKIUSDT"})
 RISK_USD = paper.RISK_USD
 
 _finite = bu._finite
@@ -569,30 +573,74 @@ def step(series, book, cfg, *, process_from, latest_closed, forming_t=None, form
 
 
 def fetch_binance_15m(coin, start_ms, end_ms, opener=None, interval="15m"):
-    """Closed+forming Binance USDT-M 15m klines with taker buy volume. Raises on failure."""
-    sym = BINANCE_SYMBOL[coin]
+    """Closed+forming Binance Spot klines (data-api.binance.vision) with taker buy volume.
+
+    Returns None when the coin has no Binance Spot USDT pair (e.g. POPCAT, FARTCOIN).
+    Raises on HTTP / network failure so callers can log and skip new signals.
+    """
+    sym = BINANCE_SYMBOL.get(coin)
+    if not sym:
+        return None
     out = []
     cursor = int(start_ms)
+    step_ms = M15 if interval == "15m" else HOUR_MS
     for _ in range(10):
-        url = f"{BINANCE_URL}?symbol={sym}&interval={interval}&startTime={cursor}&endTime={int(end_ms)}&limit=1500"
+        url = f"{BINANCE_URL}?symbol={sym}&interval={interval}&startTime={cursor}&endTime={int(end_ms)}&limit={BINANCE_LIMIT}"
         req = urllib.request.Request(url, headers={"User-Agent": "hl-explosion-detector-paper"})
         with (opener or urllib.request.urlopen)(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         if not isinstance(data, list) or not data:
             break
+        last = None
         for k in data:
             try:
-                out.append({"t": int(k[0]), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]),
+                ts = int(k[0])
+                if ts > 10**14:  # defensive microsecond -> millisecond normalization
+                    ts //= 1000
+                out.append({"t": ts, "o": float(k[1]), "h": float(k[2]), "l": float(k[3]),
                             "c": float(k[4]), "v": float(k[5]), "tb": float(k[9])})
+                last = ts
             except (TypeError, ValueError, IndexError):
                 continue
-        last = int(data[-1][0])
-        step_ms = M15 if interval == "15m" else HOUR_MS
-        if len(data) < 1500 or last + step_ms > end_ms:
+        if last is None or len(data) < BINANCE_LIMIT or last + step_ms > end_ms:
             break
         cursor = last + step_ms
     dedup = {c["t"]: c for c in out}
     return [dedup[t] for t in sorted(dedup)]
+
+
+def check_connectivity(opener=None):
+    """Startup connectivity probe for the silent BB paper data hosts. Never raises."""
+    open_fn = opener or urllib.request.urlopen
+    probes = [
+        ("api.hyperliquid.xyz", urllib.request.Request(
+            HL_INFO_URL,
+            data=json.dumps({"type": "meta"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "hl-explosion-detector-paper"},
+            method="POST",
+        )),
+        ("data-api.binance.vision", urllib.request.Request(
+            f"{BINANCE_URL}?symbol=BTCUSDT&interval=15m&limit=1",
+            headers={"User-Agent": "hl-explosion-detector-paper"},
+        )),
+    ]
+    results = {}
+    parts = []
+    for host, req in probes:
+        try:
+            with open_fn(req, timeout=15) as resp:
+                status = int(getattr(resp, "status", 200) or 200)
+                resp.read(256)
+            results[host] = {"ok": 200 <= status < 300, "status": status, "error": None}
+            parts.append(f"{host}=HTTP {status}")
+        except urllib.error.HTTPError as exc:
+            results[host] = {"ok": False, "status": int(exc.code), "error": str(exc)}
+            parts.append(f"{host}=HTTP {exc.code}")
+        except Exception as exc:
+            results[host] = {"ok": False, "status": None, "error": str(exc)}
+            parts.append(f"{host}=ERR({exc})")
+    paper.log("bb_paper conectividad: " + " ".join(parts))
+    return results
 
 
 def run(name, hl_closed, hl_forming, bn, listed, delisted, now_ms, marks=None, fetch_funding=None):
@@ -601,6 +649,8 @@ def run(name, hl_closed, hl_forming, bn, listed, delisted, now_ms, marks=None, f
     book = paper.load_book(name)
     book["silent"] = True
     book["config_id"] = cfg["config_id"]
+    book["data_source"] = "binance_spot_15m+hyperliquid_exec"
+    book["frozen_rules_version"] = bp.FROZEN_RULES_VERSION
     active = [c for c in cfg["universe"] if c in listed and c not in delisted]
     needed = sorted(set(active) | {p["coin"] for p in book.get("positions") or []})
     boundary15 = now_ms - (now_ms % M15)
@@ -613,6 +663,7 @@ def run(name, hl_closed, hl_forming, bn, listed, delisted, now_ms, marks=None, f
         return [], False, f"{name} (silencioso): sin velas"
     series = {}
     missing_bn = []
+    unsupported_spot = []
     for coin in needed:
         cs = hl_closed.get(coin) or []
         bn_c = bn.get(coin)
@@ -624,18 +675,23 @@ def run(name, hl_closed, hl_forming, bn, listed, delisted, now_ms, marks=None, f
         start_t = min(starts)
         start_t -= start_t % M15
         if bn_c and all(k in bn_c[0] for k in ("o", "h", "l", "c")):
-            # Frozen rules: signals from Binance USDT-M candles; fills/exits on Hyperliquid.
+            # Frozen rules v2: signals from Binance Spot 15m candles; fills/exits on Hyperliquid.
             prep = prepare(bn_c, bn_c, start_t, latest, with_adx=cfg.get("adx_max") is not None)
             prep["exec"] = {c["t"]: c for c in cs}
             prep["exec_forming"] = None
         else:
             if coin in active:
-                missing_bn.append(coin)
-            # No Binance data: no new signals (delta is None); manage exits on Hyperliquid candles.
+                if coin in UNSUPPORTED_SPOT_COINS:
+                    unsupported_spot.append(coin)
+                else:
+                    missing_bn.append(coin)
+            # No Binance Spot data: no new signals (delta is None); manage exits on Hyperliquid candles.
             prep = prepare(cs, bn_c, start_t, latest, with_adx=cfg.get("adx_max") is not None)
         series[coin] = prep
+    if unsupported_spot:
+        paper.log(f"{name}: sin par Binance Spot para {', '.join(unsupported_spot)}; señales nuevas omitidas (reglas v2)")
     if missing_bn:
-        paper.log(f"{name}: sin datos Binance para {', '.join(missing_bn)}; sus señales nuevas se omiten")
+        paper.log(f"{name}: sin datos Binance Spot para {', '.join(missing_bn)}; sus señales nuevas se omiten")
     if last is None:
         process_from = latest
     else:
@@ -674,7 +730,12 @@ def run(name, hl_closed, hl_forming, bn, listed, delisted, now_ms, marks=None, f
     if result["rows"]:
         paper.write_trades(name, result["rows"])
     closed = sum(1 for r in result["rows"] if r["status"] == "closed")
+    extra = []
+    if missing_bn:
+        extra.append(f"sin_binance={len(missing_bn)}")
+    if unsupported_spot:
+        extra.append(f"sin_par_spot={len(unsupported_spot)}")
     line = (f"{name} (silencioso) vela15m={paper.iso(latest)} abiertas={len(result['positions'])} "
-            f"cierres={closed} antes={before}" + (f" sin_binance={len(missing_bn)}" if missing_bn else ""))
+            f"cierres={closed} antes={before}" + (" " + " ".join(extra) if extra else ""))
     paper.log(line)
     return [], True, line

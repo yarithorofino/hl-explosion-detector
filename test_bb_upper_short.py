@@ -179,6 +179,9 @@ class SilenceTests(unittest.TestCase):
         block = src[src.index("# bb_upper_short: SILENT"):src.index("if events:")]
         self.assertNotIn("events.extend", block)
         self.assertNotIn("post_webhook", block)
+        upper = src[src.index("# bb_upper_short: SILENT"):src.index("# bb_delta_majors / bb_delta_pool: SILENT")]
+        self.assertNotIn("binance_1h=bb_bn", upper)
+        self.assertNotIn("fetch_binance_15m", upper)
 
     def test_no_webhook_or_wundertrading_in_module(self):
         src = (ROOT / "bb_upper_short.py").read_text(encoding="utf-8").lower()

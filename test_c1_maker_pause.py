@@ -27,6 +27,8 @@ class C1MakerPauseTests(unittest.TestCase):
                              (paper_run.perps_all, "post"), (c1_maker, "fetch_l2")):
             self.stack.enter_context(mock.patch.object(
                 module, attr, side_effect=AssertionError("unexpected network access")))
+        self.stack.enter_context(mock.patch.object(
+            paper_run.bb_delta, "check_connectivity", return_value={}))
         self.now = datetime(2026, 12, 29, 1, 2, tzinfo=timezone.utc)
         self.now_ms = int(self.now.timestamp() * 1000)
         for name in paper.BOOKS:

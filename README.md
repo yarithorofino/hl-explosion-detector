@@ -504,7 +504,7 @@ Para parar el vigilante: en Actions, cancela el turno que esté corriendo y desa
 
 Cuatro libros de paper, solo simulación. No mandan avisos por operación ni avisos de sentimiento;
 solo aparecen en el resumen semanal. No tocan el trading real (`SEG_DRY_RUN` sigue en `true`).
-Reglas congeladas: `docs/FROZEN_RULES.md` (sha256 `79c27552b9ffe337b04e1f25dba0e0494fc11cf62dc3b967d8a751f104aedf84`).
+Reglas congeladas vigentes: `docs/FROZEN_RULES_v2.md` (sha256 `a1debd135bef85dc6c51a8edbaa8d09df2bf9b8c0f51b071ed17afa8dc503d51`, sustituye a v1 `docs/FROZEN_RULES.md` antes de la primera operación).
 
 | Libro | Regla | Pares | Stop | Objetivo | Salida por tiempo |
 |---|---|---|---|---|---|
