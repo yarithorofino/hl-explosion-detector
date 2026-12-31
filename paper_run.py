@@ -486,7 +486,8 @@ def run(now=None):
                 sorted(bb_coins), "1h", paper.HOUR_MS, bb_upper_short.FETCH_BARS_1H, now_ms,
             )
             bb_bn = {}
-            for coin in sorted(bb_coins):
+            # No Hyperliquid candles at all: nothing to execute on, skip the Binance download.
+            for coin in sorted(bb_coins) if (closed_bb or forming_bb) else []:
                 cs = closed_bb.get(coin) or []
                 try:
                     bb_bn[coin] = bb_delta.fetch_binance_15m(

@@ -608,6 +608,9 @@ def run(name, hl_closed, hl_forming, bn, listed, delisted, now_ms, marks=None, f
     last = book.get("last_processed_open_ms")
     if last is not None and int(last) >= latest:
         return [], False, f"{name} (silencioso): al dia ({paper.iso(latest)})"
+    if not any(hl_closed.get(c) for c in needed) and not any(v for v in (bn or {}).values()):
+        # No candles at all this pass: leave the stored book untouched.
+        return [], False, f"{name} (silencioso): sin velas"
     series = {}
     missing_bn = []
     for coin in needed:
