@@ -534,10 +534,13 @@ def run(now=None):
                 if not cs:
                     bd_bn[coin] = None
                     continue
+                if coin not in bb_delta.BINANCE_SYMBOL:
+                    bd_bn[coin] = None
+                    continue
                 try:
                     bd_bn[coin] = bb_delta.fetch_binance_15m(coin, min(c["t"] for c in cs), now_ms)
                 except Exception as exc:
-                    paper.log(f"{bd_name}: Binance 15m {coin} no disponible ({exc}); señales nuevas omitidas")
+                    paper.log(f"{bd_name}: Binance Spot 15m {coin} no disponible ({exc}); señales nuevas omitidas")
                     bd_bn[coin] = None
             ev, mutated, line = bb_delta.run(
                 bd_name, bd_closed, bd_forming, bd_bn, listed, delisted, now_ms, marks=_marks(assets),

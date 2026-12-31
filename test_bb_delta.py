@@ -37,8 +37,13 @@ class DeltaParityTests(unittest.TestCase):
         self.assertEqual(len(p["universe"]), 30)
         self.assertEqual((p["sl_atr"], p["rr"]), (3.0, 2.0))
         self.assertEqual(bd.MAX_HOLD_15M, 768)
-        self.assertEqual(bd.BINANCE_SYMBOL["kPEPE"], "1000PEPEUSDT")
-        self.assertEqual(bd.BINANCE_SYMBOL["kFLOKI"], "1000FLOKIUSDT")
+        self.assertEqual(bd.BINANCE_SYMBOL["kPEPE"], "PEPEUSDT")
+        self.assertEqual(bd.BINANCE_SYMBOL["kBONK"], "BONKUSDT")
+        self.assertEqual(bd.BINANCE_SYMBOL["kSHIB"], "SHIBUSDT")
+        self.assertEqual(bd.BINANCE_SYMBOL["kFLOKI"], "FLOKIUSDT")
+        self.assertEqual(len(bd.BINANCE_SYMBOL), 28)
+        self.assertNotIn("POPCAT", bd.BINANCE_SYMBOL)
+        self.assertNotIn("FARTCOIN", bd.BINANCE_SYMBOL)
 
     def test_signal_parity_with_study_slice(self):
         fx = _load()
@@ -202,6 +207,122 @@ class DeltaSilenceTests(unittest.TestCase):
 
     def test_paused_books_unchanged(self):
         self.assertEqual(set(paper_run.PAUSED_BOOKS), {"c1_maker", "squeeze4h"})
+
+
+
+class BinanceSpotV2Tests(unittest.TestCase):
+    def test_fetch_spot_url_pagination_and_microseconds(self):
+        import io, urllib.error
+        calls = []
+        base_t = 1700000000000
+
+        def fake_opener(req, timeout=20):
+            calls.append(req.full_url)
+            if len(calls) == 1:
+                # 1000 bars -> triggers second page; use microsecond ts on last bar to test normalization
+                rows = [
+                    [base_t + i * bd.M15, "10.0", "11.0", "9.5", "10.5", "100.0", 0, "0", 1, "60.0", "0", "0"]
+                    for i in range(999)
+                ]
+                rows.append([(base_t + 999 * bd.M15) * 1000, "10.0", "11.0", "9.5", "10.5", "100.0", 0, "0", 1, "60.0", "0", "0"])
+            else:
+                rows = [
+                    [base_t + 1000 * bd.M15, "10.5", "11.5", "10.0", "11.0", "120.0", 0, "0", 1, "70.0", "0", "0"],
+                    [base_t + 1001 * bd.M15, "11.0", "12.0", "10.5", "11.5", "80.0", 0, "0", 1, "30.0", "0", "0"],
+                ]
+            payload = json.dumps(rows).encode("utf-8")
+
+            class _Resp(io.BytesIO):
+                status = 200
+                def __enter__(self): return self
+                def __exit__(self, *a): pass
+            return _Resp(payload)
+
+        out = bd.fetch_binance_15m("kPEPE", base_t, base_t + 1005 * bd.M15, opener=fake_opener)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[0].startswith("https://data-api.binance.vision/api/v3/klines?"))
+        self.assertIn("symbol=PEPEUSDT", calls[0])
+        self.assertIn("limit=1000", calls[0])
+        self.assertEqual(len(out), 1002)
+        self.assertEqual(out[999]["t"], base_t + 999 * bd.M15)
+        self.assertEqual(out[-1]["tb"], 30.0)
+        self.assertEqual(out[-1]["v"], 80.0)
+
+        # Unsupported spot coins return None without making any HTTP call
+        self.assertIsNone(bd.fetch_binance_15m("POPCAT", base_t, base_t + bd.M15, opener=fake_opener))
+        self.assertIsNone(bd.fetch_binance_15m("FARTCOIN", base_t, base_t + bd.M15, opener=fake_opener))
+        self.assertEqual(len(calls), 2)
+
+        # HTTP 451 raises cleanly
+        def err_opener(req, timeout=20):
+            raise urllib.error.HTTPError(req.full_url, 451, "Unavailable For Legal Reasons", {}, None)
+        with self.assertRaises(urllib.error.HTTPError):
+            bd.fetch_binance_15m("BTC", base_t, base_t + bd.M15, opener=err_opener)
+
+    def test_check_connectivity_ok_and_451(self):
+        import io, urllib.error
+
+        def ok_opener(req, timeout=15):
+            class _Resp(io.BytesIO):
+                status = 200
+                def __enter__(self): return self
+                def __exit__(self, *a): pass
+            return _Resp(b"{}")
+
+        res_ok = bd.check_connectivity(opener=ok_opener)
+        self.assertTrue(res_ok["api.hyperliquid.xyz"]["ok"])
+        self.assertEqual(res_ok["api.hyperliquid.xyz"]["status"], 200)
+        self.assertTrue(res_ok["data-api.binance.vision"]["ok"])
+        self.assertEqual(res_ok["data-api.binance.vision"]["status"], 200)
+
+        def blocked_opener(req, timeout=15):
+            if "binance.vision" in req.full_url:
+                raise urllib.error.HTTPError(req.full_url, 451, "Blocked", {}, None)
+            class _Resp(io.BytesIO):
+                status = 200
+                def __enter__(self): return self
+                def __exit__(self, *a): pass
+            return _Resp(b"{}")
+
+        res_blk = bd.check_connectivity(opener=blocked_opener)
+        self.assertTrue(res_blk["api.hyperliquid.xyz"]["ok"])
+        self.assertFalse(res_blk["data-api.binance.vision"]["ok"])
+        self.assertEqual(res_blk["data-api.binance.vision"]["status"], 451)
+
+    def test_kcoin_spot_1000x_scaling_parity(self):
+        """Spot PEPEUSDT (1/1000th price, 1000x volume) produces identical signals and R on HL kPEPE."""
+        fixture = Path(__file__).resolve().parent / "tests" / "fixtures" / "bb_delta_adx_slice.json.gz"
+        with gzip.open(fixture, "rt") as f:
+            fx = json.load(f)
+        # Pick any coin with trades in the fixture and simulate 1/1000 spot quote vs 1x HL exec
+        coin = next(iter(fx["coins"]))
+        raw_bars = fx["coins"][coin]
+        candles = [
+            {"t": b[0], "o": b[1], "h": b[2], "l": b[3], "c": b[4], "v": b[5], "tb": b[6]}
+            if isinstance(b, list) else b
+            for b in raw_bars
+        ]
+        start_t = fx["grid_start_ms"]
+        end_t = fx["end_ms"]
+        spot_scaled = [
+            {"t": c["t"], "o": c["o"] / 1000.0, "h": c["h"] / 1000.0, "l": c["l"] / 1000.0,
+             "c": c["c"] / 1000.0, "v": c["v"] * 1000.0, "tb": c["tb"] * 1000.0}
+            for c in candles
+        ]
+        p_orig = bd.prepare(candles, candles, start_t, end_t, with_adx=True)
+        p_spot = bd.prepare(spot_scaled, spot_scaled, start_t, end_t, with_adx=True)
+        p_spot["exec"] = {c["t"]: c for c in candles}
+        cfg = dict(bd.BOOKS["bb_delta_adx_memes"], universe=(coin,))
+        r_orig = bd.step({coin: p_orig}, {"positions": []}, cfg, process_from=fx["start_ms"], latest_closed=end_t, universe=[coin])
+        r_spot = bd.step({coin: p_spot}, {"positions": []}, cfg, process_from=fx["start_ms"], latest_closed=end_t, universe=[coin])
+        self.assertGreater(len([r for r in r_orig["rows"] if r["status"] == "closed"]), 0)
+        c_orig = [r for r in r_orig["rows"] if r["status"] == "closed"]
+        c_spot = [r for r in r_spot["rows"] if r["status"] == "closed"]
+        self.assertEqual(len(c_orig), len(c_spot))
+        for a, b in zip(c_orig, c_spot):
+            self.assertEqual(a["entry_time"], b["entry_time"])
+            self.assertEqual(a["exit_time"], b["exit_time"])
+            self.assertAlmostEqual(float(a["r"]), float(b["r"]), places=4)
 
 
 if __name__ == "__main__":

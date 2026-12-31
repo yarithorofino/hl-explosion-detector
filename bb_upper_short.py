@@ -568,6 +568,8 @@ def run(closed_1h, forming_1h, listed, delisted, now_ms, marks=None, fetch_fundi
     book = paper.load_book(BOOK)
     book["silent"] = True
     book["config_id"] = CONFIG_ID
+    book["data_source"] = "hyperliquid_1h" if binance_1h is None else "binance_1h+hyperliquid_exec"
+    book["frozen_rules_version"] = bp.FROZEN_RULES_VERSION
     active = [c for c in UNIVERSE if c in listed and c not in delisted]
     for c in UNIVERSE:
         if c not in active:

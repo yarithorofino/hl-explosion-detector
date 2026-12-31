@@ -24,9 +24,16 @@ def _pos(coin, entry=100.0, stop=104.0):
 
 class FrozenRulesTests(unittest.TestCase):
     def test_frozen_copy_hash(self):
-        data = (ROOT / "docs" / "FROZEN_RULES.md").read_bytes()
-        self.assertEqual(hashlib.sha256(data).hexdigest(), bp.FROZEN_SHA256)
-        self.assertIn(bp.FROZEN_SHA256, (ROOT / "docs" / "FROZEN_RULES.sha256").read_text())
+        # v2 is active before trade #1
+        data_v2 = (ROOT / "docs" / "FROZEN_RULES_v2.md").read_bytes()
+        self.assertEqual(hashlib.sha256(data_v2).hexdigest(), bp.FROZEN_SHA256)
+        self.assertIn(bp.FROZEN_SHA256, (ROOT / "docs" / "FROZEN_RULES_v2.sha256").read_text())
+        self.assertEqual(bp.FROZEN_RULES_VERSION, "v2")
+        self.assertEqual(bp.FROZEN_RULES_FILE, "docs/FROZEN_RULES_v2.md")
+        # v1 remains untouched for audit history
+        data_v1 = (ROOT / "docs" / "FROZEN_RULES.md").read_bytes()
+        v1_sha = hashlib.sha256(data_v1).hexdigest()
+        self.assertIn(v1_sha, (ROOT / "docs" / "FROZEN_RULES.sha256").read_text())
 
     def test_book_parameters(self):
         self.assertEqual(bu.MAX_POSITIONS, 10)
