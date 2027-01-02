@@ -1188,7 +1188,6 @@
  "kill_reset_token": "",
  "dry_archived": [],
  "bars_done": [
-  "2026-12-23T19:00:00Z",
   "2026-12-23T20:00:00Z",
   "2026-12-23T21:00:00Z",
   "2026-12-23T22:00:00Z",
@@ -1427,7 +1426,8 @@
   "2027-01-02T15:00:00Z",
   "2027-01-02T16:00:00Z",
   "2027-01-02T17:00:00Z",
-  "2027-01-02T18:00:00Z"
+  "2027-01-02T18:00:00Z",
+  "2027-01-02T19:00:00Z"
  ],
  "realized_usd": 0.0,
  "peak_usd": 0.0,
@@ -1807,185 +1807,11 @@
   }
  },
  "claims": {
-  "MEM_KMR_SHORT|WIF|2026-12-22T23:00:00Z": {
-   "run": "51149833177",
-   "event_id": "seg_v1:MEM_KMR_SHORT:WIF:1797980400000",
-   "at": "2026-12-23T00:05:39Z",
-   "posted": "2026-12-23T00:06:52Z"
-  },
-  "MEM_KMR_SHORT|DOGE|2026-12-17T15:00:00Z": {
-   "run": "50054862249",
-   "event_id": "seg_v1:MEM_KMR_SHORT:DOGE:1797519600000",
-   "at": "2026-12-17T16:05:13Z",
-   "posted": "2026-12-17T16:06:28Z"
-  },
-  "MID_KMR_SHORT|TIA|2027-01-01T12:00:00Z": {
-   "run": "53161876420",
-   "event_id": "seg_v1:MID_KMR_SHORT:TIA:1798804800000",
-   "at": "2027-01-01T16:05:36Z",
-   "posted": "2027-01-01T16:06:49Z"
-  },
-  "MID_KMR_SHORT|OP|2026-12-24T16:00:00Z": {
-   "run": "51636026787",
-   "event_id": "seg_v1:MID_KMR_SHORT:OP:1798128000000",
-   "at": "2026-12-24T20:05:07Z",
-   "posted": "2026-12-24T20:06:26Z"
-  },
-  "MID_ICHI_SHORT|ATOM|2026-12-21T08:00:00Z": {
-   "run": "50764797134",
-   "event_id": "seg_v1:MID_ICHI_SHORT:ATOM:1797840000000",
-   "at": "2026-12-21T12:05:31Z",
-   "posted": "2026-12-21T12:06:40Z"
-  },
-  "MID_ICHI_SHORT|ENA|2027-01-02T04:00:00Z": {
-   "run": "53241876077",
-   "event_id": "seg_v1:MID_ICHI_SHORT:ENA:1798862400000",
-   "at": "2027-01-02T08:05:55Z",
-   "posted": "2027-01-02T08:07:05Z"
-  },
-  "MID_KMR_SHORT|TIA|2026-12-31T12:00:00Z": {
-   "run": "52953043009",
-   "event_id": "seg_v1:MID_KMR_SHORT:TIA:1798718400000",
-   "at": "2026-12-31T16:05:27Z",
-   "posted": "2026-12-31T16:06:36Z"
-  },
-  "MID_ICHI_SHORT|INJ|2027-01-01T20:00:00Z": {
-   "run": "53203731007",
-   "event_id": "seg_v1:MID_ICHI_SHORT:INJ:1798833600000",
-   "at": "2027-01-02T00:05:25Z",
-   "posted": "2027-01-02T00:06:38Z"
-  },
-  "MAJ_ICHI1H_SHORT|ADA|2026-12-29T14:00:00Z": {
-   "run": "52525322059",
-   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:ADA:1798552800000",
-   "at": "2026-12-29T15:05:53Z",
-   "posted": "2026-12-29T15:07:03Z"
-  },
   "MID_KMR_SHORT|ATOM|2026-12-23T00:00:00Z": {
    "run": "51216880895",
    "event_id": "seg_v1:MID_KMR_SHORT:ATOM:1797984000000",
    "at": "2026-12-23T04:05:45Z",
    "posted": "2026-12-23T04:06:57Z"
-  },
-  "MAJ_ICHI1H_SHORT|BTC|2026-12-22T06:00:00Z": {
-   "run": "50952005115",
-   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:BTC:1797919200000",
-   "at": "2026-12-22T07:05:37Z",
-   "posted": "2026-12-22T07:06:46Z"
-  },
-  "MAJ_ICHI1H_SHORT|XRP|2026-12-31T14:00:00Z": {
-   "run": "52953043009",
-   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:XRP:1798725600000",
-   "at": "2026-12-31T15:05:01Z",
-   "posted": "2026-12-31T15:06:11Z"
-  },
-  "MID_KMR_SHORT|LINK|2026-12-24T16:00:00Z": {
-   "run": "51636026787",
-   "event_id": "seg_v1:MID_KMR_SHORT:LINK:1798128000000",
-   "at": "2026-12-24T20:05:07Z",
-   "posted": "2026-12-24T20:06:22Z"
-  },
-  "MID_KMR_SHORT|OP|2026-12-31T04:00:00Z": {
-   "run": "52907569061",
-   "event_id": "seg_v1:MID_KMR_SHORT:OP:1798689600000",
-   "at": "2026-12-31T08:05:58Z",
-   "posted": "2026-12-31T08:07:10Z"
-  },
-  "MID_KMR_SHORT|ARB|2026-12-24T12:00:00Z": {
-   "run": "51579120846",
-   "event_id": "seg_v1:MID_KMR_SHORT:ARB:1798113600000",
-   "at": "2026-12-24T16:05:47Z",
-   "posted": "2026-12-24T16:07:01Z"
-  },
-  "MID_KMR_SHORT|AVAX|2026-12-24T16:00:00Z": {
-   "run": "51636026787",
-   "event_id": "seg_v1:MID_KMR_SHORT:AVAX:1798128000000",
-   "at": "2026-12-24T20:05:07Z",
-   "posted": "2026-12-24T20:06:18Z"
-  },
-  "MAJ_RV2_SHORT|BNB|2026-12-23T00:00:00Z": {
-   "run": "51216880895",
-   "event_id": "seg_v1:MAJ_RV2_SHORT:BNB:1797984000000",
-   "at": "2026-12-23T04:05:45Z",
-   "posted": "2026-12-23T04:07:04Z"
-  },
-  "MID_FUND_SHORT|AVAX|2026-12-17T08:00:00Z": {
-   "run": "49995805229",
-   "event_id": "seg_v1:MID_FUND_SHORT:AVAX:1797494400000",
-   "at": "2026-12-17T12:05:51Z",
-   "posted": "2026-12-17T12:07:06Z"
-  },
-  "MID_KMR_SHORT|AAVE|2026-12-17T20:00:00Z": {
-   "run": "50125828008",
-   "event_id": "seg_v1:MID_KMR_SHORT:AAVE:1797537600000",
-   "at": "2026-12-18T00:05:57Z",
-   "posted": "2026-12-18T00:07:19Z"
-  },
-  "MAJ_ICHI1H_SHORT|ETH|2026-12-22T12:00:00Z": {
-   "run": "50995061350",
-   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:ETH:1797940800000",
-   "at": "2026-12-22T13:05:06Z",
-   "posted": "2026-12-22T13:06:19Z"
-  },
-  "MAJ_ICHI1H_SHORT|SOL|2026-12-30T18:00:00Z": {
-   "run": "52805813637",
-   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:SOL:1798653600000",
-   "at": "2026-12-30T19:05:33Z",
-   "posted": "2026-12-30T19:06:42Z"
-  },
-  "MID_KMR_SHORT|AAVE|2026-12-24T16:00:00Z": {
-   "run": "51636026787",
-   "event_id": "seg_v1:MID_KMR_SHORT:AAVE:1798128000000",
-   "at": "2026-12-24T20:05:07Z",
-   "posted": "2026-12-24T20:06:29Z"
-  },
-  "MID_KMR_SHORT|AAVE|2026-12-25T12:00:00Z": {
-   "run": "51773928104",
-   "event_id": "seg_v1:MID_KMR_SHORT:AAVE:1798200000000",
-   "at": "2026-12-25T16:05:24Z",
-   "posted": "2026-12-25T16:06:32Z"
-  },
-  "MID_KMR_SHORT|LINK|2026-12-17T20:00:00Z": {
-   "run": "50125828008",
-   "event_id": "seg_v1:MID_KMR_SHORT:LINK:1797537600000",
-   "at": "2026-12-18T00:05:57Z",
-   "posted": "2026-12-18T00:07:10Z"
-  },
-  "MID_KMR_SHORT|LDO|2026-12-20T08:00:00Z": {
-   "run": "50609925543",
-   "event_id": "seg_v1:MID_KMR_SHORT:LDO:1797753600000",
-   "at": "2026-12-20T12:05:28Z",
-   "posted": "2026-12-20T12:06:37Z"
-  },
-  "MEM_KMR_SHORT|POPCAT|2026-12-23T00:00:00Z": {
-   "run": "51149833177",
-   "event_id": "seg_v1:MEM_KMR_SHORT:POPCAT:1797984000000",
-   "at": "2026-12-23T01:05:07Z",
-   "posted": "2026-12-23T01:06:20Z"
-  },
-  "MID_KMR_SHORT|TIA|2026-12-30T08:00:00Z": {
-   "run": "52745548364",
-   "event_id": "seg_v1:MID_KMR_SHORT:TIA:1798617600000",
-   "at": "2026-12-30T12:05:08Z",
-   "posted": "2026-12-30T12:06:19Z"
-  },
-  "MEM_KMR_SHORT|POPCAT|2026-12-17T06:00:00Z": {
-   "run": "49995805229",
-   "event_id": "seg_v1:MEM_KMR_SHORT:POPCAT:1797487200000",
-   "at": "2026-12-17T07:05:39Z",
-   "posted": "2026-12-17T07:12:57Z"
-  },
-  "MEM_KMR_SHORT|WIF|2026-12-17T11:00:00Z": {
-   "run": "49995805229",
-   "event_id": "seg_v1:MEM_KMR_SHORT:WIF:1797505200000",
-   "at": "2026-12-17T12:05:51Z",
-   "posted": "2026-12-17T12:07:02Z"
-  },
-  "MEM_KMR_SHORT|kSHIB|2026-12-17T13:00:00Z": {
-   "run": "50054862249",
-   "event_id": "seg_v1:MEM_KMR_SHORT:kSHIB:1797512400000",
-   "at": "2026-12-17T14:05:14Z",
-   "posted": "2026-12-17T14:06:28Z"
   },
   "MID_FUND_SHORT|ATOM|2026-12-19T00:00:00Z": {
    "run": "50408758290",
@@ -1993,17 +1819,41 @@
    "at": "2026-12-19T04:05:55Z",
    "posted": "2026-12-19T04:07:03Z"
   },
-  "MID_KMR_SHORT|OP|2026-12-23T00:00:00Z": {
-   "run": "51216880895",
-   "event_id": "seg_v1:MID_KMR_SHORT:OP:1797984000000",
-   "at": "2026-12-23T04:05:45Z",
-   "posted": "2026-12-23T04:06:54Z"
+  "MEM_KMR_SHORT|POPCAT|2026-12-29T05:00:00Z": {
+   "run": "52424864395",
+   "event_id": "seg_v1:MEM_KMR_SHORT:POPCAT:1798520400000",
+   "at": "2026-12-29T06:05:58Z",
+   "posted": "2026-12-29T06:07:07Z"
   },
-  "MID_KMR_SHORT|AAVE|2026-12-19T04:00:00Z": {
-   "run": "50446566273",
-   "event_id": "seg_v1:MID_KMR_SHORT:AAVE:1797652800000",
-   "at": "2026-12-19T08:05:59Z",
-   "posted": "2026-12-19T08:07:08Z"
+  "MID_KMR_SHORT|TIA|2027-01-01T12:00:00Z": {
+   "run": "53161876420",
+   "event_id": "seg_v1:MID_KMR_SHORT:TIA:1798804800000",
+   "at": "2027-01-01T16:05:36Z",
+   "posted": "2027-01-01T16:06:49Z"
+  },
+  "MID_KMR_SHORT|TIA|2026-12-30T08:00:00Z": {
+   "run": "52745548364",
+   "event_id": "seg_v1:MID_KMR_SHORT:TIA:1798617600000",
+   "at": "2026-12-30T12:05:08Z",
+   "posted": "2026-12-30T12:06:19Z"
+  },
+  "MEM_KMR_SHORT|POPCAT|2026-12-23T00:00:00Z": {
+   "run": "51149833177",
+   "event_id": "seg_v1:MEM_KMR_SHORT:POPCAT:1797984000000",
+   "at": "2026-12-23T01:05:07Z",
+   "posted": "2026-12-23T01:06:20Z"
+  },
+  "MID_KMR_SHORT|TIA|2026-12-31T12:00:00Z": {
+   "run": "52953043009",
+   "event_id": "seg_v1:MID_KMR_SHORT:TIA:1798718400000",
+   "at": "2026-12-31T16:05:27Z",
+   "posted": "2026-12-31T16:06:36Z"
+  },
+  "MID_FUND_SHORT|AVAX|2026-12-17T08:00:00Z": {
+   "run": "49995805229",
+   "event_id": "seg_v1:MID_FUND_SHORT:AVAX:1797494400000",
+   "at": "2026-12-17T12:05:51Z",
+   "posted": "2026-12-17T12:07:06Z"
   },
   "MID_FUND_SHORT|TIA|2026-12-17T16:00:00Z": {
    "run": "50125828008",
@@ -2011,35 +1861,89 @@
    "at": "2026-12-17T20:05:23Z",
    "posted": "2026-12-17T20:06:33Z"
   },
+  "MEM_KMR_SHORT|DOGE|2026-12-17T08:00:00Z": {
+   "run": "49995805229",
+   "event_id": "seg_v1:MEM_KMR_SHORT:DOGE:1797494400000",
+   "at": "2026-12-17T09:05:34Z",
+   "posted": "2026-12-17T09:06:45Z"
+  },
+  "MEM_KMR_SHORT|WIF|2026-12-22T23:00:00Z": {
+   "run": "51149833177",
+   "event_id": "seg_v1:MEM_KMR_SHORT:WIF:1797980400000",
+   "at": "2026-12-23T00:05:39Z",
+   "posted": "2026-12-23T00:06:52Z"
+  },
+  "MID_KMR_SHORT|AAVE|2026-12-24T16:00:00Z": {
+   "run": "51636026787",
+   "event_id": "seg_v1:MID_KMR_SHORT:AAVE:1798128000000",
+   "at": "2026-12-24T20:05:07Z",
+   "posted": "2026-12-24T20:06:29Z"
+  },
+  "MID_KMR_SHORT|ARB|2026-12-24T12:00:00Z": {
+   "run": "51579120846",
+   "event_id": "seg_v1:MID_KMR_SHORT:ARB:1798113600000",
+   "at": "2026-12-24T16:05:47Z",
+   "posted": "2026-12-24T16:07:01Z"
+  },
+  "MID_KMR_SHORT|AAVE|2026-12-25T12:00:00Z": {
+   "run": "51773928104",
+   "event_id": "seg_v1:MID_KMR_SHORT:AAVE:1798200000000",
+   "at": "2026-12-25T16:05:24Z",
+   "posted": "2026-12-25T16:06:32Z"
+  },
+  "MAJ_ICHI1H_SHORT|ADA|2026-12-29T14:00:00Z": {
+   "run": "52525322059",
+   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:ADA:1798552800000",
+   "at": "2026-12-29T15:05:53Z",
+   "posted": "2026-12-29T15:07:03Z"
+  },
+  "MID_KMR_SHORT|LINK|2026-12-24T16:00:00Z": {
+   "run": "51636026787",
+   "event_id": "seg_v1:MID_KMR_SHORT:LINK:1798128000000",
+   "at": "2026-12-24T20:05:07Z",
+   "posted": "2026-12-24T20:06:22Z"
+  },
+  "MID_KMR_SHORT|LINK|2026-12-17T20:00:00Z": {
+   "run": "50125828008",
+   "event_id": "seg_v1:MID_KMR_SHORT:LINK:1797537600000",
+   "at": "2026-12-18T00:05:57Z",
+   "posted": "2026-12-18T00:07:10Z"
+  },
+  "MID_KMR_SHORT|AAVE|2026-12-17T20:00:00Z": {
+   "run": "50125828008",
+   "event_id": "seg_v1:MID_KMR_SHORT:AAVE:1797537600000",
+   "at": "2026-12-18T00:05:57Z",
+   "posted": "2026-12-18T00:07:19Z"
+  },
+  "MEM_KMR_SHORT|POPCAT|2026-12-17T06:00:00Z": {
+   "run": "49995805229",
+   "event_id": "seg_v1:MEM_KMR_SHORT:POPCAT:1797487200000",
+   "at": "2026-12-17T07:05:39Z",
+   "posted": "2026-12-17T07:12:57Z"
+  },
+  "MID_KMR_SHORT|AVAX|2026-12-24T16:00:00Z": {
+   "run": "51636026787",
+   "event_id": "seg_v1:MID_KMR_SHORT:AVAX:1798128000000",
+   "at": "2026-12-24T20:05:07Z",
+   "posted": "2026-12-24T20:06:18Z"
+  },
   "MID_KMR_SHORT|DOT|2026-12-31T04:00:00Z": {
    "run": "52907569061",
    "event_id": "seg_v1:MID_KMR_SHORT:DOT:1798689600000",
    "at": "2026-12-31T08:05:58Z",
    "posted": "2026-12-31T08:07:06Z"
   },
-  "MEM_KMR_SHORT|POPCAT|2026-12-29T05:00:00Z": {
-   "run": "52424864395",
-   "event_id": "seg_v1:MEM_KMR_SHORT:POPCAT:1798520400000",
-   "at": "2026-12-29T06:05:58Z",
-   "posted": "2026-12-29T06:07:07Z"
+  "MID_ICHI_SHORT|INJ|2027-01-01T20:00:00Z": {
+   "run": "53203731007",
+   "event_id": "seg_v1:MID_ICHI_SHORT:INJ:1798833600000",
+   "at": "2027-01-02T00:05:25Z",
+   "posted": "2027-01-02T00:06:38Z"
   },
-  "MID_KMR_SHORT|OP|2026-12-17T20:00:00Z": {
-   "run": "50125828008",
-   "event_id": "seg_v1:MID_KMR_SHORT:OP:1797537600000",
-   "at": "2026-12-18T00:05:57Z",
-   "posted": "2026-12-18T00:07:13Z"
-  },
-  "MID_KMR_SHORT|INJ|2026-12-19T04:00:00Z": {
-   "run": "50446566273",
-   "event_id": "seg_v1:MID_KMR_SHORT:INJ:1797652800000",
-   "at": "2026-12-19T08:05:59Z",
-   "posted": "2026-12-19T08:07:11Z"
-  },
-  "MID_KMR_SHORT|DOT|2026-12-17T20:00:00Z": {
-   "run": "50125828008",
-   "event_id": "seg_v1:MID_KMR_SHORT:DOT:1797537600000",
-   "at": "2026-12-18T00:05:57Z",
-   "posted": "2026-12-18T00:07:07Z"
+  "MEM_KMR_SHORT|kSHIB|2026-12-17T13:00:00Z": {
+   "run": "50054862249",
+   "event_id": "seg_v1:MEM_KMR_SHORT:kSHIB:1797512400000",
+   "at": "2026-12-17T14:05:14Z",
+   "posted": "2026-12-17T14:06:28Z"
   },
   "MAJ_RV2_SHORT|SOL|2026-12-23T00:00:00Z": {
    "run": "51216880895",
@@ -2047,15 +1951,111 @@
    "at": "2026-12-23T04:05:45Z",
    "posted": "2026-12-23T04:07:00Z"
   },
-  "MEM_KMR_SHORT|DOGE|2026-12-17T08:00:00Z": {
+  "MID_KMR_SHORT|AAVE|2026-12-19T04:00:00Z": {
+   "run": "50446566273",
+   "event_id": "seg_v1:MID_KMR_SHORT:AAVE:1797652800000",
+   "at": "2026-12-19T08:05:59Z",
+   "posted": "2026-12-19T08:07:08Z"
+  },
+  "MID_KMR_SHORT|LDO|2026-12-20T08:00:00Z": {
+   "run": "50609925543",
+   "event_id": "seg_v1:MID_KMR_SHORT:LDO:1797753600000",
+   "at": "2026-12-20T12:05:28Z",
+   "posted": "2026-12-20T12:06:37Z"
+  },
+  "MEM_KMR_SHORT|WIF|2026-12-17T11:00:00Z": {
    "run": "49995805229",
-   "event_id": "seg_v1:MEM_KMR_SHORT:DOGE:1797494400000",
-   "at": "2026-12-17T09:05:34Z",
-   "posted": "2026-12-17T09:06:45Z"
+   "event_id": "seg_v1:MEM_KMR_SHORT:WIF:1797505200000",
+   "at": "2026-12-17T12:05:51Z",
+   "posted": "2026-12-17T12:07:02Z"
+  },
+  "MID_KMR_SHORT|OP|2026-12-23T00:00:00Z": {
+   "run": "51216880895",
+   "event_id": "seg_v1:MID_KMR_SHORT:OP:1797984000000",
+   "at": "2026-12-23T04:05:45Z",
+   "posted": "2026-12-23T04:06:54Z"
+  },
+  "MAJ_ICHI1H_SHORT|XRP|2026-12-31T14:00:00Z": {
+   "run": "52953043009",
+   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:XRP:1798725600000",
+   "at": "2026-12-31T15:05:01Z",
+   "posted": "2026-12-31T15:06:11Z"
+  },
+  "MID_KMR_SHORT|OP|2026-12-17T20:00:00Z": {
+   "run": "50125828008",
+   "event_id": "seg_v1:MID_KMR_SHORT:OP:1797537600000",
+   "at": "2026-12-18T00:05:57Z",
+   "posted": "2026-12-18T00:07:13Z"
+  },
+  "MAJ_RV2_SHORT|BNB|2026-12-23T00:00:00Z": {
+   "run": "51216880895",
+   "event_id": "seg_v1:MAJ_RV2_SHORT:BNB:1797984000000",
+   "at": "2026-12-23T04:05:45Z",
+   "posted": "2026-12-23T04:07:04Z"
+  },
+  "MAJ_ICHI1H_SHORT|BTC|2026-12-22T06:00:00Z": {
+   "run": "50952005115",
+   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:BTC:1797919200000",
+   "at": "2026-12-22T07:05:37Z",
+   "posted": "2026-12-22T07:06:46Z"
+  },
+  "MEM_KMR_SHORT|DOGE|2026-12-17T15:00:00Z": {
+   "run": "50054862249",
+   "event_id": "seg_v1:MEM_KMR_SHORT:DOGE:1797519600000",
+   "at": "2026-12-17T16:05:13Z",
+   "posted": "2026-12-17T16:06:28Z"
+  },
+  "MID_KMR_SHORT|DOT|2026-12-17T20:00:00Z": {
+   "run": "50125828008",
+   "event_id": "seg_v1:MID_KMR_SHORT:DOT:1797537600000",
+   "at": "2026-12-18T00:05:57Z",
+   "posted": "2026-12-18T00:07:07Z"
+  },
+  "MID_KMR_SHORT|OP|2026-12-24T16:00:00Z": {
+   "run": "51636026787",
+   "event_id": "seg_v1:MID_KMR_SHORT:OP:1798128000000",
+   "at": "2026-12-24T20:05:07Z",
+   "posted": "2026-12-24T20:06:26Z"
+  },
+  "MID_KMR_SHORT|INJ|2026-12-19T04:00:00Z": {
+   "run": "50446566273",
+   "event_id": "seg_v1:MID_KMR_SHORT:INJ:1797652800000",
+   "at": "2026-12-19T08:05:59Z",
+   "posted": "2026-12-19T08:07:11Z"
+  },
+  "MAJ_ICHI1H_SHORT|SOL|2026-12-30T18:00:00Z": {
+   "run": "52805813637",
+   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:SOL:1798653600000",
+   "at": "2026-12-30T19:05:33Z",
+   "posted": "2026-12-30T19:06:42Z"
+  },
+  "MID_ICHI_SHORT|ENA|2027-01-02T04:00:00Z": {
+   "run": "53241876077",
+   "event_id": "seg_v1:MID_ICHI_SHORT:ENA:1798862400000",
+   "at": "2027-01-02T08:05:55Z",
+   "posted": "2027-01-02T08:07:05Z"
+  },
+  "MID_KMR_SHORT|OP|2026-12-31T04:00:00Z": {
+   "run": "52907569061",
+   "event_id": "seg_v1:MID_KMR_SHORT:OP:1798689600000",
+   "at": "2026-12-31T08:05:58Z",
+   "posted": "2026-12-31T08:07:10Z"
+  },
+  "MID_ICHI_SHORT|ATOM|2026-12-21T08:00:00Z": {
+   "run": "50764797134",
+   "event_id": "seg_v1:MID_ICHI_SHORT:ATOM:1797840000000",
+   "at": "2026-12-21T12:05:31Z",
+   "posted": "2026-12-21T12:06:40Z"
+  },
+  "MAJ_ICHI1H_SHORT|ETH|2026-12-22T12:00:00Z": {
+   "run": "50995061350",
+   "event_id": "seg_v1:MAJ_ICHI1H_SHORT:ETH:1797940800000",
+   "at": "2026-12-22T13:05:06Z",
+   "posted": "2026-12-22T13:06:19Z"
   }
  },
  "coin_gaps": {
-  "2027-01-01T21:00:00Z": {
+  "2027-01-01T23:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -2089,192 +2089,7 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-01T21:05:47Z",
-   "pending_alert": false
-  },
-  "2027-01-02T14:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-02T14:05:53Z",
-   "pending_alert": false
-  },
-  "2027-01-01T00:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T00:05:40Z",
-   "pending_alert": false
-  },
-  "2026-12-31T19:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2026-12-31T19:05:09Z",
-   "pending_alert": false
-  },
-  "2027-01-01T04:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T04:05:21Z",
-   "pending_alert": false
-  },
-  "2027-01-02T11:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-02T11:05:39Z",
+   "gen": "2027-01-01T23:05:00Z",
    "pending_alert": false
   },
   "2026-12-31T23:00:00Z": {
@@ -2314,13 +2129,13 @@
    "gen": "2026-12-31T23:05:16Z",
    "pending_alert": false
   },
-  "2026-12-31T20:00:00Z": {
+  "2027-01-02T05:00:00Z": {
    "open": [],
    "done": [
-    "NEAR",
     "AVAX",
     "DOT",
     "LINK",
+    "NEAR",
     "OP",
     "ARB",
     "AAVE",
@@ -2348,7 +2163,7 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2026-12-31T20:05:35Z",
+   "gen": "2027-01-02T05:05:50Z",
    "pending_alert": false
   },
   "2027-01-01T06:00:00Z": {
@@ -2388,117 +2203,6 @@
    "gen": "2027-01-01T06:05:25Z",
    "pending_alert": false
   },
-  "2027-01-02T02:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-02T02:05:18Z",
-   "pending_alert": false
-  },
-  "2027-01-01T02:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T02:05:32Z",
-   "pending_alert": false
-  },
-  "2027-01-02T17:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-02T17:05:31Z",
-   "pending_alert": false
-  },
   "2027-01-01T15:00:00Z": {
    "open": [],
    "done": [
@@ -2534,6 +2238,117 @@
     "MEME"
    ],
    "gen": "2027-01-01T15:05:54Z",
+   "pending_alert": false
+  },
+  "2026-12-31T20:00:00Z": {
+   "open": [],
+   "done": [
+    "NEAR",
+    "AVAX",
+    "DOT",
+    "LINK",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2026-12-31T20:05:35Z",
+   "pending_alert": false
+  },
+  "2026-12-31T22:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2026-12-31T22:05:27Z",
+   "pending_alert": false
+  },
+  "2027-01-02T03:00:00Z": {
+   "open": [],
+   "done": [
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-02T03:05:42Z",
    "pending_alert": false
   },
   "2027-01-01T01:00:00Z": {
@@ -2610,7 +2425,7 @@
    "gen": "2027-01-01T12:05:56Z",
    "pending_alert": false
   },
-  "2027-01-01T03:00:00Z": {
+  "2027-01-01T19:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -2644,13 +2459,12 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-01T03:05:56Z",
+   "gen": "2027-01-01T19:06:04Z",
    "pending_alert": false
   },
-  "2027-01-02T08:00:00Z": {
+  "2027-01-02T19:00:00Z": {
    "open": [],
    "done": [
-    "ENA",
     "AVAX",
     "DOT",
     "LINK",
@@ -2662,6 +2476,7 @@
     "INJ",
     "SUI",
     "TIA",
+    "ENA",
     "LDO",
     "ATOM",
     "BTC",
@@ -2681,7 +2496,7 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-02T08:05:55Z",
+   "gen": "2027-01-02T19:05:21Z",
    "pending_alert": false
   },
   "2027-01-01T18:00:00Z": {
@@ -2721,7 +2536,7 @@
    "gen": "2027-01-01T18:05:31Z",
    "pending_alert": false
   },
-  "2027-01-02T06:00:00Z": {
+  "2027-01-02T11:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -2755,303 +2570,7 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-02T06:05:13Z",
-   "pending_alert": false
-  },
-  "2027-01-01T13:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T13:05:15Z",
-   "pending_alert": false
-  },
-  "2027-01-01T14:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T14:05:34Z",
-   "pending_alert": false
-  },
-  "2027-01-01T10:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T10:05:46Z",
-   "pending_alert": false
-  },
-  "2027-01-01T16:00:00Z": {
-   "open": [],
-   "done": [
-    "TIA",
-    "AVAX",
-    "LINK",
-    "ARB",
-    "DOT",
-    "NEAR",
-    "OP",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T17:05:05Z",
-   "pending_alert": false
-  },
-  "2027-01-02T04:00:00Z": {
-   "open": [],
-   "done": [
-    "AAVE",
-    "SUI",
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "UNI",
-    "INJ",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-02T04:05:27Z",
-   "pending_alert": false
-  },
-  "2027-01-01T08:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T08:05:06Z",
-   "pending_alert": false
-  },
-  "2027-01-01T20:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T20:05:21Z",
-   "pending_alert": false
-  },
-  "2027-01-01T17:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T17:05:05Z",
+   "gen": "2027-01-02T11:05:39Z",
    "pending_alert": false
   },
   "2027-01-02T15:00:00Z": {
@@ -3091,7 +2610,7 @@
    "gen": "2027-01-02T15:05:41Z",
    "pending_alert": false
   },
-  "2027-01-01T19:00:00Z": {
+  "2027-01-02T02:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -3125,10 +2644,10 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-01T19:06:04Z",
+   "gen": "2027-01-02T02:05:18Z",
    "pending_alert": false
   },
-  "2027-01-02T09:00:00Z": {
+  "2027-01-02T06:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -3162,23 +2681,23 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-02T09:05:19Z",
+   "gen": "2027-01-02T06:05:13Z",
    "pending_alert": false
   },
-  "2027-01-01T09:00:00Z": {
+  "2027-01-01T16:00:00Z": {
    "open": [],
    "done": [
+    "TIA",
     "AVAX",
-    "DOT",
     "LINK",
+    "ARB",
+    "DOT",
     "NEAR",
     "OP",
-    "ARB",
     "AAVE",
     "UNI",
     "INJ",
     "SUI",
-    "TIA",
     "ENA",
     "LDO",
     "ATOM",
@@ -3199,7 +2718,7 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-01T09:05:25Z",
+   "gen": "2027-01-01T17:05:05Z",
    "pending_alert": false
   },
   "2027-01-01T22:00:00Z": {
@@ -3239,7 +2758,7 @@
    "gen": "2027-01-01T22:05:36Z",
    "pending_alert": false
   },
-  "2027-01-01T11:00:00Z": {
+  "2027-01-02T14:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -3273,59 +2792,22 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-01T11:05:36Z",
+   "gen": "2027-01-02T14:05:53Z",
    "pending_alert": false
   },
-  "2027-01-02T12:00:00Z": {
+  "2027-01-02T04:00:00Z": {
    "open": [],
    "done": [
-    "kPEPE",
+    "AAVE",
+    "SUI",
     "AVAX",
     "DOT",
     "LINK",
     "NEAR",
     "OP",
     "ARB",
-    "AAVE",
     "UNI",
     "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-02T12:05:01Z",
-   "pending_alert": false
-  },
-  "2027-01-01T05:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
     "TIA",
     "ENA",
     "LDO",
@@ -3347,44 +2829,7 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-01T05:05:05Z",
-   "pending_alert": false
-  },
-  "2026-12-31T21:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2026-12-31T21:05:01Z",
+   "gen": "2027-01-02T04:05:27Z",
    "pending_alert": false
   },
   "2027-01-02T07:00:00Z": {
@@ -3424,7 +2869,44 @@
    "gen": "2027-01-02T07:05:34Z",
    "pending_alert": false
   },
-  "2027-01-02T16:00:00Z": {
+  "2027-01-02T08:00:00Z": {
+   "open": [],
+   "done": [
+    "ENA",
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-02T08:05:55Z",
+   "pending_alert": false
+  },
+  "2027-01-02T17:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -3458,7 +2940,155 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-02T16:05:06Z",
+   "gen": "2027-01-02T17:05:31Z",
+   "pending_alert": false
+  },
+  "2027-01-01T03:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T03:05:56Z",
+   "pending_alert": false
+  },
+  "2027-01-01T13:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T13:05:15Z",
+   "pending_alert": false
+  },
+  "2027-01-01T02:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T02:05:32Z",
+   "pending_alert": false
+  },
+  "2027-01-01T14:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T14:05:34Z",
    "pending_alert": false
   },
   "2027-01-02T18:00:00Z": {
@@ -3498,7 +3128,7 @@
    "gen": "2027-01-02T18:05:56Z",
    "pending_alert": false
   },
-  "2027-01-02T13:00:00Z": {
+  "2027-01-01T21:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -3532,10 +3162,10 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-02T13:05:27Z",
+   "gen": "2027-01-01T21:05:47Z",
    "pending_alert": false
   },
-  "2027-01-02T05:00:00Z": {
+  "2027-01-01T08:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -3569,16 +3199,12 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-02T05:05:50Z",
+   "gen": "2027-01-01T08:05:06Z",
    "pending_alert": false
   },
-  "2027-01-02T03:00:00Z": {
+  "2027-01-01T11:00:00Z": {
    "open": [],
    "done": [
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
     "AVAX",
     "DOT",
     "LINK",
@@ -3594,6 +3220,10 @@
     "LDO",
     "ATOM",
     "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
     "ADA",
     "DOGE",
     "kPEPE",
@@ -3606,10 +3236,10 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-02T03:05:42Z",
+   "gen": "2027-01-01T11:05:36Z",
    "pending_alert": false
   },
-  "2027-01-01T07:00:00Z": {
+  "2027-01-01T04:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -3643,7 +3273,44 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2027-01-01T07:05:45Z",
+   "gen": "2027-01-01T04:05:21Z",
+   "pending_alert": false
+  },
+  "2027-01-01T00:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T00:05:40Z",
    "pending_alert": false
   },
   "2027-01-02T10:00:00Z": {
@@ -3683,6 +3350,80 @@
    "gen": "2027-01-02T10:05:14Z",
    "pending_alert": false
   },
+  "2027-01-02T13:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-02T13:05:27Z",
+   "pending_alert": false
+  },
+  "2027-01-02T16:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-02T16:05:06Z",
+   "pending_alert": false
+  },
   "2027-01-02T01:00:00Z": {
    "open": [],
    "done": [
@@ -3720,7 +3461,7 @@
    "gen": "2027-01-02T01:05:53Z",
    "pending_alert": false
   },
-  "2026-12-31T22:00:00Z": {
+  "2026-12-31T21:00:00Z": {
    "open": [],
    "done": [
     "AVAX",
@@ -3754,44 +3495,7 @@
     "FARTCOIN",
     "MEME"
    ],
-   "gen": "2026-12-31T22:05:27Z",
-   "pending_alert": false
-  },
-  "2027-01-01T23:00:00Z": {
-   "open": [],
-   "done": [
-    "AVAX",
-    "DOT",
-    "LINK",
-    "NEAR",
-    "OP",
-    "ARB",
-    "AAVE",
-    "UNI",
-    "INJ",
-    "SUI",
-    "TIA",
-    "ENA",
-    "LDO",
-    "ATOM",
-    "BTC",
-    "ETH",
-    "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "DOGE",
-    "kPEPE",
-    "kBONK",
-    "WIF",
-    "kSHIB",
-    "kFLOKI",
-    "POPCAT",
-    "BOME",
-    "FARTCOIN",
-    "MEME"
-   ],
-   "gen": "2027-01-01T23:05:00Z",
+   "gen": "2026-12-31T21:05:01Z",
    "pending_alert": false
   },
   "2027-01-02T00:00:00Z": {
@@ -3829,6 +3533,302 @@
     "MEME"
    ],
    "gen": "2027-01-02T00:05:25Z",
+   "pending_alert": false
+  },
+  "2027-01-02T12:00:00Z": {
+   "open": [],
+   "done": [
+    "kPEPE",
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-02T12:05:01Z",
+   "pending_alert": false
+  },
+  "2027-01-01T20:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T20:05:21Z",
+   "pending_alert": false
+  },
+  "2027-01-01T07:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T07:05:45Z",
+   "pending_alert": false
+  },
+  "2027-01-01T10:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T10:05:46Z",
+   "pending_alert": false
+  },
+  "2027-01-01T05:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T05:05:05Z",
+   "pending_alert": false
+  },
+  "2027-01-01T09:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T09:05:25Z",
+   "pending_alert": false
+  },
+  "2027-01-01T17:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-01T17:05:05Z",
+   "pending_alert": false
+  },
+  "2027-01-02T09:00:00Z": {
+   "open": [],
+   "done": [
+    "AVAX",
+    "DOT",
+    "LINK",
+    "NEAR",
+    "OP",
+    "ARB",
+    "AAVE",
+    "UNI",
+    "INJ",
+    "SUI",
+    "TIA",
+    "ENA",
+    "LDO",
+    "ATOM",
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "ADA",
+    "DOGE",
+    "kPEPE",
+    "kBONK",
+    "WIF",
+    "kSHIB",
+    "kFLOKI",
+    "POPCAT",
+    "BOME",
+    "FARTCOIN",
+    "MEME"
+   ],
+   "gen": "2027-01-02T09:05:19Z",
    "pending_alert": false
   }
  },
