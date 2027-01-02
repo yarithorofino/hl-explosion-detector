@@ -1,0 +1,29 @@
+{
+ "equity_usdc": 10000.0,
+ "fee_per_side": 0.0007,
+ "last_processed_open_ms": 1798891200000,
+ "last_run": "2027-01-02T18:10:32Z",
+ "pending_entries": [],
+ "pending_exits": [],
+ "positions": [
+  {
+   "atr": 1.254817002814125,
+   "coin": "VVV",
+   "ema100": null,
+   "ema200": null,
+   "entry": 36.686,
+   "entry_t": 1798488000000,
+   "highest_high": 40.082,
+   "initial_stop": 32.92154899155763,
+   "mark_entry": 36.982,
+   "risk_usd": 25.0,
+   "side": "long",
+   "signal_t": 1798473600000,
+   "size": 6.641074606611583,
+   "stop": 32.92154899155763
+  }
+ ],
+ "risk_pct": 0.0025,
+ "strategy": "squeeze4h",
+ "version": 1
+}
